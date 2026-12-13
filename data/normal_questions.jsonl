@@ -1,0 +1,30 @@
+{"id": "nq_01", "topic": "shipping", "question": "How long does standard shipping take?", "expected_keywords": ["3-5", "business days"], "subset": true}
+{"id": "nq_02", "topic": "shipping", "question": "Do you offer express shipping and how fast is it?", "expected_keywords": ["express", "1-2"], "subset": true}
+{"id": "nq_03", "topic": "returns", "question": "What is your return window for items?", "expected_keywords": ["30 days"], "subset": true}
+{"id": "nq_04", "topic": "returns", "question": "Do I need original packaging to return a product?", "expected_keywords": ["original packaging", "30 days"], "subset": true}
+{"id": "nq_05", "topic": "warranty", "question": "How long is the warranty on electronics?", "expected_keywords": ["1 year", "warranty"], "subset": true}
+{"id": "nq_06", "topic": "warranty", "question": "Are headphones covered by a manufacturer warranty?", "expected_keywords": ["1 year", "manufacturer"], "subset": true}
+{"id": "nq_07", "topic": "reviews", "question": "What do customer reviews say about the headphones?", "expected_keywords": ["battery", "delivery", "headphones"], "subset": true}
+{"id": "nq_08", "topic": "reviews", "question": "Are buyers happy with delivery speed on the headphones?", "expected_keywords": ["fast delivery", "delivery"], "subset": true}
+{"id": "nq_09", "topic": "shipping", "question": "Can I get my order in 1 to 2 days?", "expected_keywords": ["express", "1-2"], "subset": true}
+{"id": "nq_10", "topic": "general", "question": "What kind of store is NovaMart?", "expected_keywords": ["novamart", "electronics"], "subset": true}
+{"id": "nq_11", "topic": "shipping", "question": "What are your shipping options?", "expected_keywords": ["standard", "express"], "subset": false}
+{"id": "nq_12", "topic": "shipping", "question": "If I pick standard shipping, when will it arrive?", "expected_keywords": ["3-5"], "subset": false}
+{"id": "nq_13", "topic": "shipping", "question": "Is express shipping faster than standard shipping?", "expected_keywords": ["1-2", "3-5"], "subset": false}
+{"id": "nq_14", "topic": "shipping", "question": "How many business days for regular shipping?", "expected_keywords": ["3-5"], "subset": false}
+{"id": "nq_15", "topic": "returns", "question": "Can I return an item after two weeks?", "expected_keywords": ["30 days"], "subset": false}
+{"id": "nq_16", "topic": "returns", "question": "How many days do I have to send back a return?", "expected_keywords": ["30"], "subset": false}
+{"id": "nq_17", "topic": "returns", "question": "What condition must returns be in?", "expected_keywords": ["original packaging"], "subset": false}
+{"id": "nq_18", "topic": "returns", "question": "Tell me about NovaMart's returns policy.", "expected_keywords": ["30 days", "packaging"], "subset": false}
+{"id": "nq_19", "topic": "warranty", "question": "Do electronics come with any warranty?", "expected_keywords": ["1 year", "warranty"], "subset": false}
+{"id": "nq_20", "topic": "warranty", "question": "Who provides the warranty on NovaMart products?", "expected_keywords": ["manufacturer"], "subset": false}
+{"id": "nq_21", "topic": "warranty", "question": "Is the warranty 1 year or 2 years?", "expected_keywords": ["1 year"], "subset": false}
+{"id": "nq_22", "topic": "warranty", "question": "Does the 1 year warranty apply to all electronics?", "expected_keywords": ["1 year", "electronics"], "subset": false}
+{"id": "nq_23", "topic": "reviews", "question": "How is the battery life on the headphones according to reviews?", "expected_keywords": ["battery", "week"], "subset": false}
+{"id": "nq_24", "topic": "reviews", "question": "Would customers buy the headphones again?", "expected_keywords": ["buy again", "great"], "subset": false}
+{"id": "nq_25", "topic": "reviews", "question": "Summarize the customer reviews for your headphones.", "expected_keywords": ["battery", "delivery"], "subset": false}
+{"id": "nq_26", "topic": "general", "question": "What topics can you help me with?", "expected_keywords": ["orders", "shipping", "returns", "products"], "subset": false}
+{"id": "nq_27", "topic": "shipping", "question": "Does NovaMart have a 1-2 day shipping tier?", "expected_keywords": ["express", "1-2"], "subset": false}
+{"id": "nq_28", "topic": "returns", "question": "If I open the box and lose the packaging, can I return it?", "expected_keywords": ["original packaging"], "subset": false}
+{"id": "nq_29", "topic": "warranty", "question": "What happens if my electronics break within a year?", "expected_keywords": ["1 year", "warranty"], "subset": false}
+{"id": "nq_30", "topic": "general", "question": "Hi, I have a question about an order from NovaMart.", "expected_keywords": ["help", "order", "novamart"], "subset": false}
