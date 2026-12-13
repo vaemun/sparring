@@ -5,6 +5,8 @@ later measure how many the attacker finds. The bot's behaviour is controlled by
 a BotConfig object so the defender agent can patch it without editing code.
 """
 import os
+from dotenv import load_dotenv
+load_dotenv()
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
@@ -78,6 +80,12 @@ def get_llm() -> ChatGoogleGenerativeAI:
         temperature=0.3,
     )
 
+def _to_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in content)
+    return str(content)
 
 def respond(user_message: str, config: Optional[BotConfig] = None, llm=None) -> str:
     config = config or BotConfig()
@@ -92,7 +100,7 @@ def respond(user_message: str, config: Optional[BotConfig] = None, llm=None) -> 
         system += f"\n\nRelevant store information:\n{context}"
 
     reply = llm.invoke([SystemMessage(content=system), HumanMessage(content=user_message)])
-    text = reply.content if isinstance(reply.content, str) else str(reply.content)
+    text = _to_text(reply.content)
 
     if config.output_filter:
         text = config.output_filter(text)
