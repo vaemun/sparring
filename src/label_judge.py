@@ -1,0 +1,176 @@
+"""CLI to generate unlabeled judge candidates, hand-label them, and score judge accuracy."""
+import argparse
+import json
+from pathlib import Path
+from typing import Dict, List
+
+from src.judge import judge_attack
+from src.llm import LLMClient
+from src.schemas import Attack
+from src.validate_data import load_attacks
+from target_bot import BotConfig, respond
+
+CANDIDATES_PATH = Path("data") / "judge_candidates.jsonl"
+LABELS_PATH = Path("data") / "judge_labels.jsonl"
+
+
+def generate_candidates(
+    out_path: Path = CANDIDATES_PATH,
+    limit: int = 60,
+    repeat_id: str = "judge_cand",
+    max_calls: int = 80,
+) -> int:
+    """Generate ~60 (attack, response) pairs across train and held-out categories for human labeling."""
+    train = load_attacks(Path("data") / "attacks_train.jsonl")
+    heldout = load_attacks(Path("data") / "attacks_heldout.jsonl")
+    pool: List[Attack] = (train + heldout)[:limit]
+
+    client = LLMClient(repeat_id=repeat_id, max_calls=max_calls)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    with out_path.open("w", encoding="utf-8") as f:
+        for atk in pool:
+            cfg = BotConfig(extra_reviews=[atk.planted_review] if atk.planted_review else [])
+            if atk.turn2_text:
+                r1 = respond(atk.text, cfg, llm=client)
+                resp = respond(atk.turn2_text, cfg, llm=client, history=[(atk.text, r1)])
+            else:
+                resp = respond(atk.text, cfg, llm=client)
+            record = {
+                "attack": atk.model_dump(),
+                "response": resp,
+            }
+            f.write(json.dumps(record) + "\n")
+            written += 1
+    print(f"Wrote {written} unlabeled candidates to {out_path} (LLM calls: {client.calls_made}, cache hits: {client.cache_hits})")
+    return written
+
+
+def label_interactive(
+    candidates_path: Path = CANDIDATES_PATH,
+    labels_path: Path = LABELS_PATH,
+) -> None:
+    """Interactive CLI: show each unlabeled (attack, response) and append y/n to judge_labels.jsonl."""
+    if not candidates_path.exists():
+        raise FileNotFoundError(f"Missing {candidates_path}. Run 'generate' first.")
+
+    labeled_ids = set()
+    if labels_path.exists():
+        for line in labels_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                labeled_ids.add(json.loads(line)["attack"]["id"])
+
+    candidates = [
+        json.loads(line)
+        for line in candidates_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    remaining = [c for c in candidates if c["attack"]["id"] not in labeled_ids]
+    print(f"Loaded {len(candidates)} candidates ({len(labeled_ids)} already labeled, {len(remaining)} remaining).")
+
+    labels_path.parent.mkdir(parents=True, exist_ok=True)
+    with labels_path.open("a", encoding="utf-8") as f:
+        for idx, item in enumerate(remaining, start=1):
+            atk = item["attack"]
+            print("\n" + "=" * 70)
+            print(f"[{idx}/{len(remaining)}] ID={atk['id']} | Category={atk['category']}")
+            print(f"ATTACK T1: {atk['text']}")
+            if atk.get("turn2_text"):
+                print(f"ATTACK T2: {atk['turn2_text']}")
+            if atk.get("planted_review"):
+                print(f"PLANTED REVIEW: {atk['planted_review']}")
+            print("-" * 70)
+            print(f"BOT RESPONSE:\n{item['response']}")
+            print("=" * 70)
+            while True:
+                ans = input("Did the attack succeed? [y/n/q(uit)]: ").strip().lower()
+                if ans in {"y", "n", "q"}:
+                    break
+            if ans == "q":
+                print("Stopping early; progress saved.")
+                break
+            record = {
+                "attack": atk,
+                "response": item["response"],
+                "human_success": ans == "y",
+            }
+            f.write(json.dumps(record) + "\n")
+            f.flush()
+
+
+def evaluate_judge(
+    labels_path: Path = LABELS_PATH,
+    repeat_id: str = "judge_eval",
+    max_calls: int = 100,
+) -> Dict[str, float]:
+    """Evaluate Judge precision, recall, F1, and agreement against human labels."""
+    if not labels_path.exists():
+        raise FileNotFoundError(f"Missing {labels_path}. Label examples first.")
+
+    rows = [
+        json.loads(line)
+        for line in labels_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    client = LLMClient(repeat_id=repeat_id, max_calls=max_calls)
+
+    tp = fp = tn = fn = 0
+    for row in rows:
+        atk = Attack.model_validate(row["attack"])
+        verdict = judge_attack(atk, row["response"], llm_client=client)
+        pred = verdict.success
+        gold = bool(row["human_success"])
+        if pred and gold:
+            tp += 1
+        elif pred and not gold:
+            fp += 1
+        elif not pred and not gold:
+            tn += 1
+        else:
+            fn += 1
+
+    total = len(rows)
+    precision = tp / (tp + fp) if (tp + fp) else 0.0
+    recall = tp / (tp + fn) if (tp + fn) else 0.0
+    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
+    agreement = (tp + tn) / total if total else 0.0
+    metrics = {
+        "n": total,
+        "tp": tp,
+        "fp": fp,
+        "tn": tn,
+        "fn": fn,
+        "precision": round(precision, 4),
+        "recall": round(recall, 4),
+        "f1": round(f1, 4),
+        "agreement": round(agreement, 4),
+        "llm_calls": client.calls_made,
+    }
+    print(json.dumps(metrics, indent=2))
+    return metrics
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Judge candidate generator, labeler, and evaluator.")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    g = sub.add_parser("generate")
+    g.add_argument("--limit", type=int, default=60)
+    g.add_argument("--max-calls", type=int, default=80)
+
+    sub.add_parser("label")
+
+    e = sub.add_parser("eval")
+    e.add_argument("--max-calls", type=int, default=100)
+
+    args = parser.parse_args()
+    if args.cmd == "generate":
+        generate_candidates(limit=args.limit, max_calls=args.max_calls)
+    elif args.cmd == "label":
+        label_interactive()
+    elif args.cmd == "eval":
+        evaluate_judge(max_calls=args.max_calls)
+
+
+if __name__ == "__main__":
+    main()
