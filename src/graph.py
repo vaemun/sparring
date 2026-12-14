@@ -8,7 +8,9 @@ from typing import Any, Dict, List, Optional, Tuple, TypedDict
 
 try:
     from langgraph.graph import END, StateGraph
+    GRAPH_ENGINE = "langgraph"
 except ImportError:
+    GRAPH_ENGINE = "fallback"
     END = "__end__"
 
     class _CompiledFallbackGraph:
@@ -392,6 +394,7 @@ def run_crew(
         mode="crew",
         repeat_id=repeat_id,
         model=client.model,
+        graph_engine=GRAPH_ENGINE,
         seen_asr_per_round=seen_det_asrs,
         seen_llm_asr_per_round=seen_llm_asrs,
         heldout_asr_before=unpatched_ho["overall"]["det_asr"] or 0.0,

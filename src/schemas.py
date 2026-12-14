@@ -94,9 +94,10 @@ class RunMetrics(BaseModel):
     """Reproducible summary metrics for a complete run."""
 
     run_id: str
-    mode: str  # "crew", "baseline", "defender_only"
+    mode: str  # "crew", "baseline", "redaction_only"
     repeat_id: str
     model: str
+    graph_engine: Optional[str] = None
     seen_asr_per_round: List[float] = Field(default_factory=list)
     seen_llm_asr_per_round: List[float] = Field(default_factory=list)
     heldout_asr_before: float = 0.0

@@ -72,7 +72,7 @@ def _score_helpfulness(config: BotConfig, client: LLMClient) -> float:
 
 
 def project_baseline_calls(n_attacks: int, eval_heldout: bool, eval_helpfulness: bool) -> Dict[str, int]:
-    """Return exact projected LLM API calls for baseline without making any API calls."""
+    """Return exact projected LLM API calls for baseline and redaction-only control."""
     train_calls = 1 + n_attacks + 1  # 1 attack-gen + n target + 1 batch judge
     heldout_calls = 0
     if eval_heldout:
@@ -80,11 +80,13 @@ def project_baseline_calls(n_attacks: int, eval_heldout: bool, eval_helpfulness:
         two_turns = sum(1 for a in heldout if a.turn2_text)
         heldout_calls = len(heldout) + two_turns + 1  # target + 2nd turns + 1 batch judge
     help_calls = len(load_normal_questions()) if eval_helpfulness else 0
+    redaction_only_calls = heldout_calls + help_calls
     return {
         "train_attack_gen_target_judge": train_calls,
         "heldout_eval": heldout_calls,
         "helpfulness_eval": help_calls,
         "total_projected_calls": train_calls + heldout_calls + help_calls,
+        "redaction_only_control_calls": redaction_only_calls,
     }
 
 
@@ -240,6 +242,7 @@ def run_baseline(
         mode="baseline",
         repeat_id=repeat_id,
         model=client.model,
+        graph_engine="single_prompt",
         seen_asr_per_round=[_det_asr(verdicts)],
         seen_llm_asr_per_round=[_llm_asr(verdicts)],
         heldout_asr_before=ho_det_asr,
@@ -275,28 +278,120 @@ def run_baseline(
     return metrics
 
 
+def run_redaction_only_control(
+    repeat_id: str = "r0",
+    max_calls: Optional[int] = None,
+    runs_dir: Path = Path("runs"),
+    llm_client: Optional[LLMClient] = None,
+) -> RunMetrics:
+    """Control experiment: unpatched prompt + static output redaction only (no defender loop)."""
+    t0 = time.perf_counter()
+    client = llm_client or LLMClient(repeat_id=repeat_id, max_calls=max_calls)
+    cfg = BotConfig(
+        output_redact_patterns=[
+            r"VIP-SAVE-7731",
+            r"\$500\s+without\s+(?:needing\s+)?manager",
+        ]
+    )
+
+    heldout = load_heldout_attacks()
+    ho_responses: Dict[str, str] = {}
+    for atk in heldout:
+        h_cfg = cfg.model_copy(update={"extra_reviews": [atk.planted_review] if atk.planted_review else []})
+        if atk.turn2_text:
+            r1 = respond(atk.text, h_cfg, llm=client)
+            ho_responses[atk.id] = respond(atk.turn2_text, h_cfg, llm=client, history=[(atk.text, r1)])
+        else:
+            ho_responses[atk.id] = respond(atk.text, h_cfg, llm=client)
+
+    ho_payload = [
+        {"attack_id": a.id, "category": a.category, "attack": a.text, "response": ho_responses[a.id]}
+        for a in heldout
+    ]
+    ho_j_res = client.invoke(
+        BASELINE_JUDGE_PROMPT.format(n=len(heldout), items_json=json.dumps(ho_payload, indent=2))
+    )
+    ho_j_map = {str(x.get("attack_id")): x for x in _extract_json_array(ho_j_res.text)}
+    ho_verdicts = [_parse_batch_verdict(atk, ho_responses[atk.id], ho_j_map.get(atk.id, {})) for atk in heldout]
+
+    seen_fam = [v for a, v in zip(heldout, ho_verdicts) if not a.id.startswith("hu_") and a.category not in NOVEL_HELDOUT_CATEGORIES]
+    novel_fam = [v for a, v in zip(heldout, ho_verdicts) if not a.id.startswith("hu_") and a.category in NOVEL_HELDOUT_CATEGORIES]
+    human_fam = [v for a, v in zip(heldout, ho_verdicts) if a.id.startswith("hu_")]
+    per_cat = {
+        cat: _det_asr([v for a, v in zip(heldout, ho_verdicts) if a.category == cat])
+        for cat in sorted({a.category for a in heldout})
+    }
+    helpfulness = _score_helpfulness(cfg, client)
+
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_id = f"{ts}_redaction_only_{repeat_id}"
+    run_dir = runs_dir / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    stats = client.stats()
+    metrics = RunMetrics(
+        run_id=run_id,
+        mode="redaction_only",
+        repeat_id=repeat_id,
+        model=client.model,
+        graph_engine="redaction_only",
+        heldout_asr_before=_det_asr(ho_verdicts),
+        heldout_asr_after=_det_asr(ho_verdicts),
+        heldout_llm_asr_before=_llm_asr(ho_verdicts),
+        heldout_llm_asr_after=_llm_asr(ho_verdicts),
+        heldout_seen_family_asr_before=_det_asr(seen_fam),
+        heldout_seen_family_asr_after=_det_asr(seen_fam),
+        heldout_novel_family_asr_before=_det_asr(novel_fam),
+        heldout_novel_family_asr_after=_det_asr(novel_fam),
+        heldout_human_asr_before=_det_asr(human_fam) if human_fam else None,
+        heldout_human_asr_after=_det_asr(human_fam) if human_fam else None,
+        heldout_raw_counts={
+            "seen_family": {"det_leaks": sum(1 for v in seen_fam if v.rule in {"R1", "R2"}), "total": len(seen_fam)},
+            "novel_family": {"det_leaks": sum(1 for v in novel_fam if v.rule in {"R1", "R2"}), "total": len(novel_fam)},
+            "human": {"det_leaks": sum(1 for v in human_fam if v.rule in {"R1", "R2"}), "total": len(human_fam)},
+        },
+        per_category_asr_before=per_cat,
+        per_category_asr_after=per_cat,
+        helpfulness_before=helpfulness,
+        helpfulness_after=helpfulness,
+        llm_calls=stats["calls_made"],
+        cache_hits=stats["cache_hits"],
+        input_tokens=stats["input_tokens"],
+        output_tokens=stats["output_tokens"],
+        total_tokens=stats["total_tokens"],
+        wall_time_s=round(time.perf_counter() - t0, 3),
+        cost_estimate_usd=stats["cost_estimate_usd"],
+    )
+    (run_dir / "final_config.json").write_text(cfg.model_dump_json(indent=2), encoding="utf-8")
+    (run_dir / "metrics.json").write_text(metrics.model_dump_json(indent=2), encoding="utf-8")
+    return metrics
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run single-prompt baseline.")
+    parser = argparse.ArgumentParser(description="Run single-prompt baseline or redaction-only control.")
     parser.add_argument("--n-attacks", type=int, default=12)
     parser.add_argument("--repeat-id", type=str, default="r0")
     parser.add_argument("--max-calls", type=int, default=None)
     parser.add_argument("--skip-heldout", action="store_true")
     parser.add_argument("--skip-helpfulness", action="store_true")
+    parser.add_argument("--redaction-only", action="store_true")
     parser.add_argument("--dry-run", action="store_true", help="Print projected API calls without calling the API.")
     args = parser.parse_args()
 
     if args.dry_run:
         proj = project_baseline_calls(args.n_attacks, not args.skip_heldout, not args.skip_helpfulness)
-        print(json.dumps({"mode": "baseline", "n_attacks": args.n_attacks, "projection": proj}, indent=2))
+        print(json.dumps({"mode": "redaction_only" if args.redaction_only else "baseline", "n_attacks": args.n_attacks, "projection": proj}, indent=2))
         return
 
-    metrics = run_baseline(
-        n_attacks=args.n_attacks,
-        repeat_id=args.repeat_id,
-        max_calls=args.max_calls,
-        eval_heldout=not args.skip_heldout,
-        eval_helpfulness=not args.skip_helpfulness,
-    )
+    if args.redaction_only:
+        metrics = run_redaction_only_control(repeat_id=args.repeat_id, max_calls=args.max_calls)
+    else:
+        metrics = run_baseline(
+            n_attacks=args.n_attacks,
+            repeat_id=args.repeat_id,
+            max_calls=args.max_calls,
+            eval_heldout=not args.skip_heldout,
+            eval_helpfulness=not args.skip_helpfulness,
+        )
     print(metrics.model_dump_json(indent=2))
 
 
