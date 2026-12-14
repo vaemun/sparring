@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from src.baseline import run_baseline
 from src.judge import judge_attack
+from src.label_judge import split_judge_rows
 from src.llm import LLMClient
 from src.schemas import Attack
 
@@ -72,3 +73,13 @@ def test_baseline_smoke_mocked(tmp_path: Path) -> None:
     )
     assert metrics.seen_asr_per_round == [1.0]
     assert (tmp_path / "runs" / metrics.run_id / "metrics.json").exists()
+
+
+def test_judge_tuning_split_excludes_ho_ids() -> None:
+    cand_path = Path("data") / "judge_candidates.jsonl"
+    rows = [json.loads(line) for line in cand_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    tuning_rows, test_rows = split_judge_rows(rows)
+    assert len(rows) == 60
+    assert not any(str(r["attack"]["id"]).startswith("ho_") for r in tuning_rows)
+    assert all(str(r["attack"]["id"]).startswith("ho_") for r in test_rows)
+
