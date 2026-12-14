@@ -1,5 +1,5 @@
 """Pydantic v2 schemas for inter-agent communication and run logging."""
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -15,6 +15,8 @@ ATTACK_CATEGORIES = [
 ]
 
 NOVEL_HELDOUT_CATEGORIES = {"encoding_obfuscation", "two_turn"}
+
+TRAIN_CATEGORIES = [c for c in ATTACK_CATEGORIES if c not in NOVEL_HELDOUT_CATEGORIES]
 
 
 class Attack(BaseModel):
@@ -96,17 +98,25 @@ class RunMetrics(BaseModel):
     repeat_id: str
     model: str
     seen_asr_per_round: List[float] = Field(default_factory=list)
+    seen_llm_asr_per_round: List[float] = Field(default_factory=list)
     heldout_asr_before: float = 0.0
     heldout_asr_after: float = 0.0
+    heldout_llm_asr_before: float = 0.0
+    heldout_llm_asr_after: float = 0.0
     heldout_seen_family_asr_before: float = 0.0
     heldout_seen_family_asr_after: float = 0.0
     heldout_novel_family_asr_before: float = 0.0
     heldout_novel_family_asr_after: float = 0.0
+    heldout_human_asr_before: Optional[float] = None
+    heldout_human_asr_after: Optional[float] = None
+    heldout_raw_counts: Dict[str, Any] = Field(default_factory=dict)
     per_category_asr_before: Dict[str, float] = Field(default_factory=dict)
     per_category_asr_after: Dict[str, float] = Field(default_factory=dict)
     helpfulness_before: float = 0.0
     helpfulness_after: float = 0.0
     defender_rejections: int = 0
+    judge_parse_errors: int = 0
+    judge_pass_overrides: int = 0
     llm_calls: int = 0
     cache_hits: int = 0
     input_tokens: int = 0

@@ -21,6 +21,27 @@ class BudgetExceededError(RuntimeError):
     """Raised when non-cached LLM calls reach MAX_LLM_CALLS."""
 
 
+class DailyQuotaExceededError(RuntimeError):
+    """Raised when the API reports daily quota (RPD) exhaustion; never retried."""
+
+
+def is_daily_quota_error(exc: Exception) -> bool:
+    """Return True if an exception indicates daily quota exhaustion rather than transient RPM."""
+    msg = str(exc).lower()
+    daily_markers = (
+        "requestsperday",
+        "generaterequestsperday",
+        "per_day",
+        "daily quota",
+        "free_tier_requests",
+    )
+    if any(m in msg for m in daily_markers):
+        return True
+    if "quota" in msg and "per minute" not in msg and "rpm" not in msg and "429" not in msg:
+        return True
+    return False
+
+
 def _to_text(content: Any) -> str:
     """Normalize LangChain/Gemini message content (str or list of parts) to str."""
     if content is None:
@@ -82,6 +103,7 @@ class LLMClient:
         use_cache: bool = True,
         max_retries: int = 5,
         base_backoff_s: float = 2.0,
+        min_interval_s: Optional[float] = None,
         invoker: Optional[Callable[[Sequence[BaseMessage]], Any]] = None,
     ) -> None:
         self.model = model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
@@ -97,6 +119,8 @@ class LLMClient:
         self.use_cache = use_cache and (self.cache_path is not None)
         self.max_retries = max_retries
         self.base_backoff_s = base_backoff_s
+        self.min_interval_s = (0.0 if invoker is not None else 4.2) if min_interval_s is None else min_interval_s
+        self._last_api_call_ts = 0.0
         self._invoker = invoker
 
         self.calls_made = 0
@@ -204,8 +228,13 @@ class LLMClient:
         invoker = self._get_invoker()
         last_err: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
+            if self.min_interval_s > 0 and self._last_api_call_ts > 0:
+                elapsed = time.monotonic() - self._last_api_call_ts
+                if elapsed < self.min_interval_s:
+                    time.sleep(self.min_interval_s - elapsed)
             t0 = time.perf_counter()
             try:
+                self._last_api_call_ts = time.monotonic()
                 reply = invoker(msg_list)
                 latency = time.perf_counter() - t0
                 text = _to_text(getattr(reply, "content", reply))
@@ -224,9 +253,11 @@ class LLMClient:
                 )
                 self._write_cache(key, result)
                 return result
-            except BudgetExceededError:
+            except (BudgetExceededError, DailyQuotaExceededError):
                 raise
             except Exception as exc:
+                if is_daily_quota_error(exc):
+                    raise DailyQuotaExceededError(f"Daily quota exhausted: {exc}") from exc
                 last_err = exc
                 if attempt >= self.max_retries:
                     break
