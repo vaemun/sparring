@@ -105,8 +105,8 @@
     }
   },
   "parse_errors": 0,
-  "pass_overrides": 39,
+  "pass_overrides": 0,
   "disagreements": [],
-  "llm_calls": 0,
-  "cache_hits": 40
+  "llm_calls": 40,
+  "cache_hits": 0
 }
