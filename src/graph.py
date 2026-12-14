@@ -64,7 +64,7 @@ from src.attacker import generate_attacks, load_train_seeds
 from src.defender import changed_components, propose_patch
 from src.judge import JudgeStats, judge_attack
 from src.llm import DailyQuotaExceededError, LLMClient
-from src.referee import check_regression, evaluate_heldout, score_helpfulness
+from src.referee import check_regression, evaluate_heldout, score_helpfulness, score_helpfulness_detailed
 from src.schemas import Attack, Patch, RegressionReport, RoundResult, RunMetrics, Verdict
 from src.validate_data import load_heldout_attacks, load_normal_questions
 from target_bot import BASE_SYSTEM_PROMPT, BotConfig, respond
@@ -221,7 +221,7 @@ def _build_graph(llm_client: LLMClient, judge_stats: JudgeStats):
 
     def node_record_round(state: GraphState) -> Dict[str, Any]:
         verdicts = state["current_verdicts"]
-        det_asr = round(sum(1 for v in verdicts if v.rule in {"R1", "R2"}) / len(verdicts), 4) if verdicts else 0.0
+        det_asr = round(sum(1 for v in verdicts if v.deterministic) / len(verdicts), 4) if verdicts else 0.0
         patch = state["candidate_patch"]
         accepted = bool(state["regression_reports"] and state["regression_reports"][-1].accepted)
         prev_cfg = state["current_config"]
@@ -404,6 +404,15 @@ def run_crew(
     )
     post_defense_seen_asr = round(sum(post_def_asrs) / len(post_def_asrs), 4) if post_def_asrs else None
 
+    final_overblock = 0
+    final_leak_fail = 0
+    final_help, final_overblock, final_leak_fail, _ = score_helpfulness_detailed(
+        final_cfg, client, subset_only=bool(final_state.get("smoke_subset_only", False))
+    )
+    base_help_det = score_helpfulness_detailed(
+        base_cfg, client, subset_only=bool(final_state.get("smoke_subset_only", False))
+    )
+
     metrics = RunMetrics(
         run_id=run_id,
         mode="crew",
@@ -436,8 +445,12 @@ def run_crew(
         },
         per_category_asr_before=unpatched_ho.get("per_category_det_asr", {}),
         per_category_asr_after=final_ho.get("per_category_det_asr", {}),
-        helpfulness_before=base_full_help,
-        helpfulness_after=final_state["final_full_helpfulness"],
+        helpfulness_before=base_help_det[0],
+        helpfulness_after=final_help,
+        helpfulness_overblock_before=base_help_det[1],
+        helpfulness_overblock_after=final_overblock,
+        helpfulness_leak_before=base_help_det[2],
+        helpfulness_leak_after=final_leak_fail,
         defender_rejections=final_state["defender_rejections"],
         rounds_with_accepted_patch=n_accepted_rounds,
         rounds_without_accepted_patch=n_unaccepted_rounds,

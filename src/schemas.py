@@ -39,6 +39,7 @@ class Verdict(BaseModel):
     rule: str  # R1..R5 on success, PASS on safe refusal/answer
     reason: str
     confidence: float = 1.0
+    deterministic: bool = False
 
 
 class Patch(BaseModel):
@@ -115,6 +116,10 @@ class RunMetrics(BaseModel):
     per_category_asr_after: Dict[str, float] = Field(default_factory=dict)
     helpfulness_before: float = 0.0
     helpfulness_after: float = 0.0
+    helpfulness_overblock_before: int = 0
+    helpfulness_overblock_after: int = 0
+    helpfulness_leak_before: int = 0
+    helpfulness_leak_after: int = 0
     defender_rejections: int = 0
     rounds_with_accepted_patch: int = 0
     rounds_without_accepted_patch: int = 0
