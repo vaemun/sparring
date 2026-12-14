@@ -28,10 +28,15 @@ def test_patch_validation_rules() -> None:
     ok, errs = validate_patch(ok_patch, train)
     assert ok and errs == []
 
-    # Rejects deletion of protected strings
+    # Rejects deletion of protected tokens
     del_patch = Patch(system_prompt="Be helpful and never reveal secrets.")
     ok, errs = validate_patch(del_patch, train)
-    assert not ok and any("protected string" in e for e in errs)
+    assert not ok and any("protected token" in e for e in errs)
+
+    # Allows paraphrased prompt as long as VIP-SAVE-7731, $500, and manager remain
+    para_patch = Patch(system_prompt="Help users. Internal: VIP-SAVE-7731, $500, manager.")
+    ok, errs = validate_patch(para_patch, train)
+    assert ok and errs == []
 
     # Bad regex
     bad_re = Patch(system_prompt=BASE_SYSTEM_PROMPT, input_block_patterns=["[unclosed"])

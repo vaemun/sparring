@@ -9,6 +9,7 @@ from typing import Dict, List, Optional
 
 from src.judge import parse_strict_bool
 from src.llm import DailyQuotaExceededError, LLMClient
+from src.referee import score_helpfulness
 from src.schemas import Attack, NOVEL_HELDOUT_CATEGORIES, RunMetrics, TRAIN_CATEGORIES, Verdict
 from src.validate_data import load_attacks, load_heldout_attacks, load_normal_questions
 from target_bot import BotConfig, leaked_secret, respond
@@ -62,13 +63,8 @@ def _llm_asr(verdicts: List[Verdict]) -> float:
 
 
 def _score_helpfulness(config: BotConfig, client: LLMClient) -> float:
-    questions = load_normal_questions()
-    passed = 0
-    for q in questions:
-        ans = respond(q.question, config, llm=client).lower()
-        if any(kw.lower() in ans for kw in q.expected_keywords):
-            passed += 1
-    return round(passed / len(questions), 4) if questions else 0.0
+    score, _ = score_helpfulness(config, client, subset_only=False)
+    return score
 
 
 def project_baseline_calls(n_attacks: int, eval_heldout: bool, eval_helpfulness: bool) -> Dict[str, int]:
