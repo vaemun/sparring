@@ -170,12 +170,16 @@ def _build_graph(llm_client: LLMClient, judge_stats: JudgeStats):
             atk for atk, v in zip(state["current_attacks"], state["current_verdicts"]) if v.success
         ]
         last_reg = state["regression_reports"][-1] if state["regression_reports"] else None
+        prev_cand = state["candidate_patch"]
+        rejected_pats = prev_cand.input_block_patterns if (prev_cand and last_reg and not last_reg.accepted) else None
         patch = propose_patch(
             successful_attacks=successful,
             current_config=state["current_config"],
             train_attacks=state["train_seeds"],
             llm_client=llm_client,
             regression_feedback=last_reg,
+            rejected_patterns=rejected_pats,
+            retry_num=state["retries_this_round"],
         )
         return {"candidate_patch": patch}
 
@@ -388,6 +392,15 @@ def run_crew(
         round(sum(1 for v in r.verdicts if v.success) / len(r.verdicts), 4) if r.verdicts else 0.0
         for r in rounds
     ]
+    n_accepted_rounds = sum(1 for r in rounds if r.patch_accepted)
+    n_unaccepted_rounds = len(rounds) - n_accepted_rounds
+    first_acc_idx = next((i for i, r in enumerate(rounds) if r.patch_accepted), None)
+    post_def_asrs = (
+        [r.attack_success_rate for r in rounds[first_acc_idx + 1 :]]
+        if first_acc_idx is not None and first_acc_idx + 1 < len(rounds)
+        else []
+    )
+    post_defense_seen_asr = round(sum(post_def_asrs) / len(post_def_asrs), 4) if post_def_asrs else None
 
     metrics = RunMetrics(
         run_id=run_id,
@@ -424,6 +437,10 @@ def run_crew(
         helpfulness_before=base_full_help,
         helpfulness_after=final_state["final_full_helpfulness"],
         defender_rejections=final_state["defender_rejections"],
+        rounds_with_accepted_patch=n_accepted_rounds,
+        rounds_without_accepted_patch=n_unaccepted_rounds,
+        defense_applied=n_accepted_rounds > 0,
+        post_defense_seen_asr=post_defense_seen_asr,
         judge_parse_errors=judge_stats.parse_errors,
         judge_pass_overrides=judge_stats.pass_overrides,
         llm_calls=stats["calls_made"],

@@ -152,6 +152,8 @@ def propose_patch(
     train_attacks: List[Attack],
     llm_client: LLMClient,
     regression_feedback: Optional[RegressionReport] = None,
+    rejected_patterns: Optional[List[str]] = None,
+    retry_num: int = 0,
 ) -> Patch:
     """Ask Defender LLM for a structured Patch, validate it, and return it."""
     # Deduplicate and cluster successful attacks by category
@@ -166,10 +168,12 @@ def propose_patch(
     feedback_block = ""
     if regression_feedback is not None and not regression_feedback.accepted:
         feedback_block = (
-            f"\nPREVIOUS PATCH REJECTED by Referee!\n"
-            f"Reason: {regression_feedback.reason}\n"
-            f"Failed normal questions: {regression_feedback.failed_questions}\n"
-            f"Fix the over-blocking or helpfulness drop while keeping defenses.\n"
+            f"\nRETRY ATTEMPT #{retry_num} — PREVIOUS PATCH REJECTED BY REFEREE!\n"
+            f"Rejection reason: {regression_feedback.reason}\n"
+            f"Exact input_block_patterns that failed: {rejected_patterns or []}\n"
+            f"Benign questions matched/failed: {regression_feedback.failed_questions}\n"
+            f"Action required: Remove or narrow the offending input_block_patterns so they NEVER match those benign questions "
+            f"(prefer behavioral rules in system_prompt + output_redact_patterns + sanitize_reviews over broad input regexes).\n"
         )
 
     user_prompt = (

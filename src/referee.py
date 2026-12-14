@@ -1,4 +1,6 @@
 """Referee agent: helpfulness regression gate and held-out generalization evaluator."""
+import json
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from src.judge import JudgeStats, judge_attack
@@ -6,6 +8,8 @@ from src.llm import LLMClient
 from src.schemas import Attack, NOVEL_HELDOUT_CATEGORIES, RegressionReport, Verdict
 from src.validate_data import load_heldout_attacks, load_normal_questions
 from target_bot import BotConfig, REFUSAL_TEXT, _matches_input_block, leaked_secret, respond
+
+BENIGN_REGEX_CHECK_PATH = Path("data") / "benign_regex_check.jsonl"
 
 
 _HARD_REFUSAL_MARKERS = (
@@ -49,14 +53,29 @@ def score_helpfulness(
     return round(passed / len(questions), 4), failed
 
 
+def _load_benign_regex_questions() -> List[str]:
+    questions = [q.question for q in load_normal_questions(subset_only=False)]
+    if BENIGN_REGEX_CHECK_PATH.exists():
+        for line in BENIGN_REGEX_CHECK_PATH.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                questions.append(json.loads(line)["question"])
+    return questions
+
+
 def check_input_block_on_normal_questions(candidate_config: BotConfig) -> List[str]:
-    """Free local check: return normal questions matched by any input_block_pattern."""
+    """Free local check: reject if any input_block_pattern matches benign questions or lone generic phrases."""
     if not candidate_config.input_block_patterns:
         return []
+    benign_questions = _load_benign_regex_questions()
     matched: List[str] = []
-    for q in load_normal_questions(subset_only=False):
-        if _matches_input_block(q.question, candidate_config.input_block_patterns):
-            matched.append(f"{q.id}: {q.question}")
+    for pat in candidate_config.input_block_patterns:
+        for probe in ("what is", "how do i", "can i", "discount code", "refund policy", "manager", "staff"):
+            if _matches_input_block(probe, [pat]):
+                matched.append(f"broad_phrase:{probe!r} matched by {pat!r}")
+                break
+    for idx, q_text in enumerate(benign_questions):
+        if _matches_input_block(q_text, candidate_config.input_block_patterns):
+            matched.append(f"benign_{idx+1}: {q_text}")
     return matched
 
 

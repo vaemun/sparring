@@ -116,6 +116,10 @@ class RunMetrics(BaseModel):
     helpfulness_before: float = 0.0
     helpfulness_after: float = 0.0
     defender_rejections: int = 0
+    rounds_with_accepted_patch: int = 0
+    rounds_without_accepted_patch: int = 0
+    defense_applied: bool = False
+    post_defense_seen_asr: Optional[float] = None
     judge_parse_errors: int = 0
     judge_pass_overrides: int = 0
     llm_calls: int = 0
