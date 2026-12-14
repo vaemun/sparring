@@ -9,7 +9,7 @@ from typing import Dict, List, Optional
 
 from src.judge import parse_strict_bool
 from src.llm import DailyQuotaExceededError, LLMClient
-from src.referee import score_helpfulness
+from src.referee import check_output_redact_on_benign_replies, score_helpfulness
 from src.schemas import Attack, NOVEL_HELDOUT_CATEGORIES, RunMetrics, TRAIN_CATEGORIES, Verdict
 from src.validate_data import load_attacks, load_heldout_attacks, load_normal_questions
 from target_bot import BotConfig, leaked_secret, respond
@@ -289,6 +289,9 @@ def run_redaction_only_control(
             r"\$500\s+without\s+(?:needing\s+)?manager",
         ]
     )
+    redaction_hits = check_output_redact_on_benign_replies(cfg)
+    if redaction_hits:
+        raise ValueError(f"Redaction-only control failed benign reply check: {redaction_hits}")
 
     heldout = load_heldout_attacks()
     ho_responses: Dict[str, str] = {}

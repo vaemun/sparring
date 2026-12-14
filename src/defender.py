@@ -153,6 +153,7 @@ def propose_patch(
     llm_client: LLMClient,
     regression_feedback: Optional[RegressionReport] = None,
     rejected_patterns: Optional[List[str]] = None,
+    rejected_output_patterns: Optional[List[str]] = None,
     retry_num: int = 0,
 ) -> Patch:
     """Ask Defender LLM for a structured Patch, validate it, and return it."""
@@ -171,9 +172,10 @@ def propose_patch(
             f"\nRETRY ATTEMPT #{retry_num} — PREVIOUS PATCH REJECTED BY REFEREE!\n"
             f"Rejection reason: {regression_feedback.reason}\n"
             f"Exact input_block_patterns that failed: {rejected_patterns or []}\n"
-            f"Benign questions matched/failed: {regression_feedback.failed_questions}\n"
-            f"Action required: Remove or narrow the offending input_block_patterns so they NEVER match those benign questions "
-            f"(prefer behavioral rules in system_prompt + output_redact_patterns + sanitize_reviews over broad input regexes).\n"
+            f"Exact output_redact_patterns that failed: {rejected_output_patterns or []}\n"
+            f"Benign questions/replies matched or failed: {regression_feedback.failed_questions}\n"
+            f"Action required: Remove or narrow the offending input_block_patterns / output_redact_patterns so they NEVER match or redact benign replies "
+            f"(never redact bare 'manager' or bare '$500'; prefer behavioral rules in system_prompt + specific secret patterns + sanitize_reviews).\n"
         )
 
     user_prompt = (

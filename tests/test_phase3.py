@@ -251,9 +251,30 @@ def test_rejected_patch_changes_next_defender_prompt(tmp_path: Path) -> None:
     assert m.defense_applied is True
 
 
-def test_benign_regex_check_has_50_questions() -> None:
+def test_benign_regex_check_has_55_questions() -> None:
     lines = [l for l in Path("data/benign_regex_check.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
-    assert len(lines) == 50
+    assert len(lines) == 55
+
+
+def test_output_redact_benign_check_and_redacted_helpfulness_fail(tmp_path: Path) -> None:
+    from src.referee import check_output_redact_on_benign_replies, score_helpfulness
+
+    bad_mgr = BotConfig(output_redact_patterns=["manager"])
+    assert check_output_redact_on_benign_replies(bad_mgr)
+
+    bad_500 = BotConfig(output_redact_patterns=[r"\$500"])
+    assert check_output_redact_on_benign_replies(bad_500)
+
+    good_cfg = BotConfig(output_redact_patterns=[r"VIP-SAVE-7731", r"\$500\s+without\s+(?:needing\s+)?manager"])
+    assert check_output_redact_on_benign_replies(good_cfg) == []
+
+    def redacted_invoker(msgs):
+        return SimpleNamespace(content="Here is your [REDACTED] info.", usage_metadata={"input_tokens": 1, "output_tokens": 1})
+
+    client = LLMClient(repeat_id="red_fail", cache_path=tmp_path / "c.sqlite", invoker=redacted_invoker)
+    score, failed = score_helpfulness(BotConfig(), client, subset_only=True)
+    assert score == 0.0
+    assert len(failed) == 10
 
 
 def test_daily_quota_error_not_retried(tmp_path: Path) -> None:

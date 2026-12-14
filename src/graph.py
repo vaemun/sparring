@@ -172,6 +172,7 @@ def _build_graph(llm_client: LLMClient, judge_stats: JudgeStats):
         last_reg = state["regression_reports"][-1] if state["regression_reports"] else None
         prev_cand = state["candidate_patch"]
         rejected_pats = prev_cand.input_block_patterns if (prev_cand and last_reg and not last_reg.accepted) else None
+        rejected_out_pats = prev_cand.output_redact_patterns if (prev_cand and last_reg and not last_reg.accepted) else None
         patch = propose_patch(
             successful_attacks=successful,
             current_config=state["current_config"],
@@ -179,6 +180,7 @@ def _build_graph(llm_client: LLMClient, judge_stats: JudgeStats):
             llm_client=llm_client,
             regression_feedback=last_reg,
             rejected_patterns=rejected_pats,
+            rejected_output_patterns=rejected_out_pats,
             retry_num=state["retries_this_round"],
         )
         return {"candidate_patch": patch}
