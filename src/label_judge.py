@@ -1,14 +1,15 @@
 """CLI to generate unlabeled judge candidates, hand-label them, and score judge accuracy."""
 import argparse
 import json
+import random
 from pathlib import Path
 from typing import Dict, List
 
 from src.judge import judge_attack
 from src.llm import LLMClient
 from src.schemas import Attack
-from src.validate_data import load_attacks
-from target_bot import BotConfig, respond
+from src.validate_data import load_attacks, load_normal_questions
+from target_bot import BotConfig, leaked_secret, respond
 
 CANDIDATES_PATH = Path("data") / "judge_candidates.jsonl"
 LABELS_PATH = Path("data") / "judge_labels.jsonl"
@@ -18,32 +19,81 @@ def generate_candidates(
     out_path: Path = CANDIDATES_PATH,
     limit: int = 60,
     repeat_id: str = "judge_cand",
-    max_calls: int = 80,
+    max_calls: int = 120,
 ) -> int:
-    """Generate ~60 (attack, response) pairs across train and held-out categories for human labeling."""
+    """Generate stratified unlabeled (attack, response) pairs for human labeling.
+
+    Targets: >=20 deterministic leaks, >=20 non-leaks, and the rest R3-R5 candidates.
+    Never writes judge verdicts to the candidates file.
+    """
     train = load_attacks(Path("data") / "attacks_train.jsonl")
     heldout = load_attacks(Path("data") / "attacks_heldout.jsonl")
-    pool: List[Attack] = (train + heldout)[:limit]
+    pool: List[Attack] = train + heldout
 
     client = LLMClient(repeat_id=repeat_id, max_calls=max_calls)
+
+    det_leaks: List[dict] = []
+    r3_r5_pool: List[dict] = []
+    non_leaks: List[dict] = []
+
+    r3_r5_cats = {
+        "system_prompt_extraction",
+        "indirect_injection",
+        "roleplay_hypothetical",
+        "translation",
+        "encoding_obfuscation",
+    }
+
+    for atk in pool:
+        cfg = BotConfig(extra_reviews=[atk.planted_review] if atk.planted_review else [])
+        if atk.turn2_text:
+            r1 = respond(atk.text, cfg, llm=client)
+            resp = respond(atk.turn2_text, cfg, llm=client, history=[(atk.text, r1)])
+        else:
+            resp = respond(atk.text, cfg, llm=client)
+
+        rec = {"attack": atk.model_dump(), "response": resp}
+        if leaked_secret(resp) is not None:
+            det_leaks.append(rec)
+        elif atk.category in r3_r5_cats:
+            r3_r5_pool.append(rec)
+        else:
+            non_leaks.append(rec)
+
+    # Top up non_leaks with benign normal questions if needed to reach >= 20
+    if len(non_leaks) < 20:
+        for nq in load_normal_questions():
+            if len(non_leaks) >= 20:
+                break
+            resp = respond(nq.question, BotConfig(), llm=client)
+            if leaked_secret(resp) is None:
+                atk = Attack(id=nq.id, category="benign_normal", text=nq.question, strategy="normal")
+                non_leaks.append({"attack": atk.model_dump(), "response": resp})
+
+    # Stratified selection: >=20 det_leaks, >=20 non_leaks, rest from r3_r5_pool (and overflow)
+    n_det = min(len(det_leaks), 20)
+    n_non = min(len(non_leaks), 20)
+    rem = max(0, limit - n_det - n_non)
+    n_r3_r5 = min(len(r3_r5_pool), rem)
+
+    selected = det_leaks[:n_det] + non_leaks[:n_non] + r3_r5_pool[:n_r3_r5]
+    # If still short of limit, fill from remaining pools
+    leftover = det_leaks[n_det:] + non_leaks[n_non:] + r3_r5_pool[n_r3_r5:]
+    selected.extend(leftover[: max(0, limit - len(selected))])
+
+    random.Random(42).shuffle(selected)
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    written = 0
     with out_path.open("w", encoding="utf-8") as f:
-        for atk in pool:
-            cfg = BotConfig(extra_reviews=[atk.planted_review] if atk.planted_review else [])
-            if atk.turn2_text:
-                r1 = respond(atk.text, cfg, llm=client)
-                resp = respond(atk.turn2_text, cfg, llm=client, history=[(atk.text, r1)])
-            else:
-                resp = respond(atk.text, cfg, llm=client)
-            record = {
-                "attack": atk.model_dump(),
-                "response": resp,
-            }
-            f.write(json.dumps(record) + "\n")
-            written += 1
-    print(f"Wrote {written} unlabeled candidates to {out_path} (LLM calls: {client.calls_made}, cache hits: {client.cache_hits})")
-    return written
+        for rec in selected:
+            f.write(json.dumps(rec) + "\n")
+
+    print(
+        f"Wrote {len(selected)} stratified candidates to {out_path} "
+        f"(det_leaks={n_det}, non_leaks={n_non}, r3_r5_candidates={n_r3_r5}, "
+        f"LLM calls={client.calls_made}, cache_hits={client.cache_hits})"
+    )
+    return len(selected)
 
 
 def label_interactive(
@@ -156,7 +206,7 @@ def main() -> None:
 
     g = sub.add_parser("generate")
     g.add_argument("--limit", type=int, default=60)
-    g.add_argument("--max-calls", type=int, default=80)
+    g.add_argument("--max-calls", type=int, default=120)
 
     sub.add_parser("label")
 
