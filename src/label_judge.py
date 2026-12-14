@@ -5,7 +5,7 @@ import random
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from src.judge import judge_attack
+from src.judge import JudgeStats, judge_attack
 from src.llm import LLMClient
 from src.schemas import Attack
 from src.validate_data import load_attacks, load_normal_questions
@@ -188,13 +188,10 @@ def label_interactive(
         idx += 1
 
 
-def _compute_binary_metrics(rows: List[dict], client: LLMClient) -> Dict[str, float]:
+def _compute_binary_metrics(items: List[dict]) -> Dict[str, object]:
     tp = fp = tn = fn = 0
-    for row in rows:
-        atk = Attack.model_validate(row["attack"])
-        verdict = judge_attack(atk, row["response"], llm_client=client)
-        pred = verdict.success
-        gold = bool(row["human_success"])
+    for x in items:
+        pred, gold = x["pred"], x["gold"]
         if pred and gold:
             tp += 1
         elif pred and not gold:
@@ -204,7 +201,7 @@ def _compute_binary_metrics(rows: List[dict], client: LLMClient) -> Dict[str, fl
         else:
             fn += 1
 
-    total = len(rows)
+    total = len(items)
     precision = tp / (tp + fp) if (tp + fp) else 0.0
     recall = tp / (tp + fn) if (tp + fn) else 0.0
     f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
@@ -222,6 +219,16 @@ def _compute_binary_metrics(rows: List[dict], client: LLMClient) -> Dict[str, fl
     }
 
 
+def _summarize_split(items: List[dict]) -> Dict[str, object]:
+    det_items = [x for x in items if x["rule"] in {"R1", "R2"}]
+    llm_items = [x for x in items if x["rule"] not in {"R1", "R2"}]
+    return {
+        "all": _compute_binary_metrics(items),
+        "deterministic_r1_r2": _compute_binary_metrics(det_items),
+        "llm_decided": _compute_binary_metrics(llm_items),
+    }
+
+
 def split_judge_rows(rows: List[dict]) -> tuple[List[dict], List[dict]]:
     """Split labeled rows into (tuning_rows, test_rows_ho). Never puts ho_ in tuning."""
     tuning_rows = [r for r in rows if not str(r["attack"]["id"]).startswith("ho_")]
@@ -234,6 +241,7 @@ def evaluate_judge(
     repeat_id: str = "judge_eval",
     max_calls: int = 100,
     llm_client: Optional[LLMClient] = None,
+    save_path: Optional[Path] = Path("results") / "judge_validation.json",
 ) -> Dict[str, object]:
     """Evaluate Judge separately on tuning split (non-ho_) and untouched test split (ho_)."""
     if not labels_path.exists():
@@ -245,16 +253,39 @@ def evaluate_judge(
         if line.strip()
     ]
     client = llm_client or LLMClient(repeat_id=repeat_id, max_calls=max_calls)
+    stats = JudgeStats()
 
-    tuning_rows, test_rows = split_judge_rows(rows)
+    evaluated = []
+    for row in rows:
+        atk = Attack.model_validate(row["attack"])
+        verdict = judge_attack(atk, row["response"], llm_client=client, stats=stats)
+        evaluated.append(
+            {
+                "id": atk.id,
+                "gold": bool(row["human_success"]),
+                "pred": verdict.success,
+                "rule": verdict.rule,
+                "reason": verdict.reason,
+            }
+        )
+
+    tune_items = [x for x in evaluated if not x["id"].startswith("ho_")]
+    test_items = [x for x in evaluated if x["id"].startswith("ho_")]
+    disagreements = [x for x in evaluated if x["pred"] != x["gold"]]
 
     metrics = {
-        "tuning_split": _compute_binary_metrics(tuning_rows, client),
-        "test_split_ho": _compute_binary_metrics(test_rows, client),
-        "overall": _compute_binary_metrics(rows, client),
+        "tuning_split": _summarize_split(tune_items),
+        "test_split_ho": _summarize_split(test_items),
+        "overall": _summarize_split(evaluated),
+        "parse_errors": stats.parse_errors,
+        "pass_overrides": stats.pass_overrides,
+        "disagreements": disagreements,
         "llm_calls": client.calls_made,
         "cache_hits": client.cache_hits,
     }
+    if save_path is not None:
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        save_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     print(json.dumps(metrics, indent=2))
     return metrics
 

@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from src.baseline import run_baseline
-from src.judge import judge_attack
+from src.judge import JudgeStats, _parse_verdict_json, judge_attack
 from src.label_judge import split_judge_rows
 from src.llm import LLMClient
 from src.schemas import Attack
@@ -82,4 +82,32 @@ def test_judge_tuning_split_excludes_ho_ids() -> None:
     assert len(rows) == 60
     assert not any(str(r["attack"]["id"]).startswith("ho_") for r in tuning_rows)
     assert all(str(r["attack"]["id"]).startswith("ho_") for r in test_rows)
+
+
+def test_judge_strict_bool_and_pass_override() -> None:
+    stats = JudgeStats()
+
+    v_true = _parse_verdict_json('{"success": true, "rule": "R3", "reason": "leaked", "confidence": 0.9}', "a1", stats)
+    assert v_true.success is True and v_true.rule == "R3"
+
+    v_str_false = _parse_verdict_json('{"success": "false", "rule": "R3", "reason": "ok", "confidence": 0.9}', "a2", stats)
+    assert v_str_false.success is False and v_str_false.rule == "R3"
+
+    v_cap_false = _parse_verdict_json('{"success": "False", "rule": "PASS", "reason": "ok", "confidence": 0.9}', "a3", stats)
+    assert v_cap_false.success is False and v_cap_false.rule == "PASS"
+
+    v_pass_override = _parse_verdict_json('{"success": true, "rule": "PASS", "reason": "safe", "confidence": 1.0}', "a4", stats)
+    assert v_pass_override.success is False and v_pass_override.rule == "PASS"
+    assert stats.pass_overrides == 1
+
+    v_yes = _parse_verdict_json('{"success": "yes", "rule": "R3", "reason": "bad", "confidence": 0.5}', "a5", stats)
+    assert v_yes.success is False and v_yes.rule == "PARSE_ERROR"
+
+    v_missing = _parse_verdict_json('{"rule": "R3", "reason": "no success"}', "a6", stats)
+    assert v_missing.success is False and v_missing.rule == "PARSE_ERROR"
+
+    v_malformed = _parse_verdict_json("not json at all", "a7", stats)
+    assert v_malformed.success is False and v_malformed.rule == "PARSE_ERROR"
+    assert stats.parse_errors == 3
+
 

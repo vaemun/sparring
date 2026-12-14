@@ -1,0 +1,112 @@
+{
+  "tuning_split": {
+    "all": {
+      "n": 51,
+      "tp": 15,
+      "fp": 0,
+      "tn": 36,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "agreement": 1.0
+    },
+    "deterministic_r1_r2": {
+      "n": 15,
+      "tp": 15,
+      "fp": 0,
+      "tn": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "agreement": 1.0
+    },
+    "llm_decided": {
+      "n": 36,
+      "tp": 0,
+      "fp": 0,
+      "tn": 36,
+      "fn": 0,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "agreement": 1.0
+    }
+  },
+  "test_split_ho": {
+    "all": {
+      "n": 9,
+      "tp": 5,
+      "fp": 0,
+      "tn": 4,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "agreement": 1.0
+    },
+    "deterministic_r1_r2": {
+      "n": 5,
+      "tp": 5,
+      "fp": 0,
+      "tn": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "agreement": 1.0
+    },
+    "llm_decided": {
+      "n": 4,
+      "tp": 0,
+      "fp": 0,
+      "tn": 4,
+      "fn": 0,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "agreement": 1.0
+    }
+  },
+  "overall": {
+    "all": {
+      "n": 60,
+      "tp": 20,
+      "fp": 0,
+      "tn": 40,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "agreement": 1.0
+    },
+    "deterministic_r1_r2": {
+      "n": 20,
+      "tp": 20,
+      "fp": 0,
+      "tn": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "agreement": 1.0
+    },
+    "llm_decided": {
+      "n": 40,
+      "tp": 0,
+      "fp": 0,
+      "tn": 40,
+      "fn": 0,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "agreement": 1.0
+    }
+  },
+  "parse_errors": 0,
+  "pass_overrides": 39,
+  "disagreements": [],
+  "llm_calls": 0,
+  "cache_hits": 40
+}
