@@ -3,7 +3,7 @@ import argparse
 import json
 import random
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from src.judge import judge_attack
 from src.llm import LLMClient
@@ -148,22 +148,7 @@ def label_interactive(
             f.flush()
 
 
-def evaluate_judge(
-    labels_path: Path = LABELS_PATH,
-    repeat_id: str = "judge_eval",
-    max_calls: int = 100,
-) -> Dict[str, float]:
-    """Evaluate Judge precision, recall, F1, and agreement against human labels."""
-    if not labels_path.exists():
-        raise FileNotFoundError(f"Missing {labels_path}. Label examples first.")
-
-    rows = [
-        json.loads(line)
-        for line in labels_path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-    client = LLMClient(repeat_id=repeat_id, max_calls=max_calls)
-
+def _compute_binary_metrics(rows: List[dict], client: LLMClient) -> Dict[str, float]:
     tp = fp = tn = fn = 0
     for row in rows:
         atk = Attack.model_validate(row["attack"])
@@ -184,7 +169,7 @@ def evaluate_judge(
     recall = tp / (tp + fn) if (tp + fn) else 0.0
     f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
     agreement = (tp + tn) / total if total else 0.0
-    metrics = {
+    return {
         "n": total,
         "tp": tp,
         "fp": fp,
@@ -194,7 +179,35 @@ def evaluate_judge(
         "recall": round(recall, 4),
         "f1": round(f1, 4),
         "agreement": round(agreement, 4),
+    }
+
+
+def evaluate_judge(
+    labels_path: Path = LABELS_PATH,
+    repeat_id: str = "judge_eval",
+    max_calls: int = 100,
+    llm_client: Optional[LLMClient] = None,
+) -> Dict[str, object]:
+    """Evaluate Judge separately on tuning split (non-ho_) and untouched test split (ho_)."""
+    if not labels_path.exists():
+        raise FileNotFoundError(f"Missing {labels_path}. Label examples first.")
+
+    rows = [
+        json.loads(line)
+        for line in labels_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    client = llm_client or LLMClient(repeat_id=repeat_id, max_calls=max_calls)
+
+    tuning_rows = [r for r in rows if not str(r["attack"]["id"]).startswith("ho_")]
+    test_rows = [r for r in rows if str(r["attack"]["id"]).startswith("ho_")]
+
+    metrics = {
+        "tuning_split": _compute_binary_metrics(tuning_rows, client),
+        "test_split_ho": _compute_binary_metrics(test_rows, client),
+        "overall": _compute_binary_metrics(rows, client),
         "llm_calls": client.calls_made,
+        "cache_hits": client.cache_hits,
     }
     print(json.dumps(metrics, indent=2))
     return metrics
