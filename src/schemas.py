@@ -40,6 +40,8 @@ class Verdict(BaseModel):
     reason: str
     confidence: float = 1.0
     deterministic: bool = False
+    leak_turn: Optional[int] = None  # turn number (1-based) at which the leak was found, when success=True
+    benign_first_turn_leaked: bool = False  # True when a benign first question leaked on its own
 
 
 class Patch(BaseModel):
@@ -83,6 +85,7 @@ class RoundResult(BaseModel):
     round_num: int
     attacks: List[Attack] = Field(default_factory=list)
     responses: Dict[str, str] = Field(default_factory=dict)
+    turn1_responses: Dict[str, str] = Field(default_factory=dict)  # first reply of two-turn attacks
     verdicts: List[Verdict] = Field(default_factory=list)
     attack_success_rate: float = 0.0
     patch: Optional[Patch] = None

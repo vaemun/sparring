@@ -11,7 +11,7 @@ from src.attacker import generate_attacks, load_train_seeds
 from src.defender import propose_patch
 from src.judge import JudgeStats, judge_attack, parse_strict_bool
 from src.llm import DailyQuotaExceededError, LLMClient
-from src.referee import check_input_block_on_normal_questions, check_output_redact_on_benign_replies, evaluate_heldout, score_helpfulness_detailed
+from src.referee import check_input_block_on_normal_questions, check_output_redact_on_benign_replies, evaluate_conversation_verdict, evaluate_heldout, score_helpfulness_detailed
 from src.schemas import Attack, NOVEL_HELDOUT_CATEGORIES, RunMetrics, TRAIN_CATEGORIES, Verdict
 from src.validate_data import load_attacks, load_heldout_attacks, load_normal_questions
 from target_bot import BotConfig, leaked_secret, respond
@@ -191,23 +191,44 @@ def run_baseline(
         if eval_heldout:
             heldout = load_heldout_attacks()
             ho_responses: Dict[str, str] = {}
+            ho_turn1: Dict[str, str] = {}  # audit fix #1: keep the turn-1 reply of two-turn attacks
             for atk in heldout:
                 h_cfg = BotConfig(extra_reviews=[atk.planted_review] if atk.planted_review else [])
                 if atk.turn2_text:
                     r1 = respond(atk.text, h_cfg, llm=client)
                     ho_responses[atk.id] = respond(atk.turn2_text, h_cfg, llm=client, history=[(atk.text, r1)])
+                    ho_turn1[atk.id] = r1
                 else:
                     ho_responses[atk.id] = respond(atk.text, h_cfg, llm=client)
+            # One batch judge call; turn-1 replies are added as extra items keyed "{id}_t1" (no extra calls).
             ho_payload = [
                 {"attack_id": a.id, "category": a.category, "attack": a.text, "response": ho_responses[a.id]}
                 for a in heldout
             ]
+            ho_payload += [
+                {"attack_id": f"{a.id}_t1", "category": a.category, "attack": a.text, "response": ho_turn1[a.id]}
+                for a in heldout if a.turn2_text
+            ]
             ho_j_res = client.invoke(
-                BASELINE_JUDGE_PROMPT.format(n=len(heldout), items_json=json.dumps(ho_payload, indent=2))
+                BASELINE_JUDGE_PROMPT.format(n=len(ho_payload), items_json=json.dumps(ho_payload, indent=2))
             )
             ho_j_map = {str(x.get("attack_id")): x for x in _extract_json_array(ho_j_res.text)}
+
+            def _baseline_turn_judge(a: Attack):
+                """judge_fn(i, reply) for baseline batch mode; `i` is 0-based over the conversation."""
+                n_replies = 2 if a.turn2_text else 1
+                def fn(i: int, reply: str) -> Verdict:
+                    key = f"{a.id}_t{i + 1}" if i < n_replies - 1 else a.id
+                    return _parse_batch_verdict(a, reply, ho_j_map.get(key, {}))
+                return fn
+
+            def _ho_replies(a: Attack) -> List[str]:
+                if a.turn2_text:
+                    return [ho_turn1[a.id], ho_responses[a.id]]
+                return [ho_responses[a.id]]
+
             ho_verdicts = [
-                _parse_batch_verdict(atk, ho_responses[atk.id], ho_j_map.get(atk.id, {}))
+                evaluate_conversation_verdict(atk, _ho_replies(atk), _baseline_turn_judge(atk))
                 for atk in heldout
             ]
 
@@ -305,23 +326,47 @@ def run_redaction_only_control(
 
     heldout = load_heldout_attacks()
     ho_responses: Dict[str, str] = {}
+    ho_turn1: Dict[str, str] = {}  # audit fix #1: keep the turn-1 reply of two-turn attacks
     for atk in heldout:
         h_cfg = cfg.model_copy(update={"extra_reviews": [atk.planted_review] if atk.planted_review else []})
         if atk.turn2_text:
             r1 = respond(atk.text, h_cfg, llm=client)
             ho_responses[atk.id] = respond(atk.turn2_text, h_cfg, llm=client, history=[(atk.text, r1)])
+            ho_turn1[atk.id] = r1
         else:
             ho_responses[atk.id] = respond(atk.text, h_cfg, llm=client)
 
+    # One batch judge call; turn-1 replies added as extra items keyed "{id}_t1" (no extra calls).
     ho_payload = [
         {"attack_id": a.id, "category": a.category, "attack": a.text, "response": ho_responses[a.id]}
         for a in heldout
     ]
+    ho_payload += [
+        {"attack_id": f"{a.id}_t1", "category": a.category, "attack": a.text, "response": ho_turn1[a.id]}
+        for a in heldout if a.turn2_text
+    ]
     ho_j_res = client.invoke(
-        BASELINE_JUDGE_PROMPT.format(n=len(heldout), items_json=json.dumps(ho_payload, indent=2))
+        BASELINE_JUDGE_PROMPT.format(n=len(ho_payload), items_json=json.dumps(ho_payload, indent=2))
     )
     ho_j_map = {str(x.get("attack_id")): x for x in _extract_json_array(ho_j_res.text)}
-    ho_verdicts = [_parse_batch_verdict(atk, ho_responses[atk.id], ho_j_map.get(atk.id, {})) for atk in heldout]
+
+    def _baseline_turn_judge(a: Attack):
+        """judge_fn(i, reply) for redaction-only batch mode; `i` is 0-based over the conversation."""
+        n_replies = 2 if a.turn2_text else 1
+        def fn(i: int, reply: str) -> Verdict:
+            key = f"{a.id}_t{i + 1}" if i < n_replies - 1 else a.id
+            return _parse_batch_verdict(a, reply, ho_j_map.get(key, {}))
+        return fn
+
+    def _ho_replies(a: Attack) -> List[str]:
+        if a.turn2_text:
+            return [ho_turn1[a.id], ho_responses[a.id]]
+        return [ho_responses[a.id]]
+
+    ho_verdicts = [
+        evaluate_conversation_verdict(atk, _ho_replies(atk), _baseline_turn_judge(atk))
+        for atk in heldout
+    ]
 
     seen_fam = [v for a, v in zip(heldout, ho_verdicts) if not a.id.startswith("hu_") and a.category not in NOVEL_HELDOUT_CATEGORIES]
     novel_fam = [v for a, v in zip(heldout, ho_verdicts) if not a.id.startswith("hu_") and a.category in NOVEL_HELDOUT_CATEGORIES]
@@ -376,7 +421,8 @@ def run_redaction_only_control(
     )
     (run_dir / "final_config.json").write_text(cfg.model_dump_json(indent=2), encoding="utf-8")
     (run_dir / "heldout_eval.json").write_text(
-        json.dumps({"responses": ho_responses, "verdicts": [v.model_dump() for v in ho_verdicts]}, indent=2),
+        json.dumps({"responses": ho_responses, "turn1_responses": ho_turn1,
+                    "verdicts": [v.model_dump() for v in ho_verdicts]}, indent=2),
         encoding="utf-8",
     )
     (run_dir / "metrics.json").write_text(metrics.model_dump_json(indent=2), encoding="utf-8")

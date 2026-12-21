@@ -64,7 +64,7 @@ from src.attacker import generate_attacks, load_train_seeds
 from src.defender import changed_components, propose_patch
 from src.judge import JudgeStats, judge_attack
 from src.llm import DailyQuotaExceededError, LLMClient
-from src.referee import check_regression, evaluate_heldout, score_helpfulness, score_helpfulness_detailed
+from src.referee import check_regression, evaluate_conversation_verdict, evaluate_heldout, score_helpfulness, score_helpfulness_detailed
 from src.schemas import Attack, Patch, RegressionReport, RoundResult, RunMetrics, Verdict
 from src.validate_data import load_heldout_attacks, load_normal_questions
 from target_bot import BASE_SYSTEM_PROMPT, BotConfig, respond
@@ -84,6 +84,7 @@ class GraphState(TypedDict):
     history: List[Tuple[Attack, Verdict]]
     current_attacks: List[Attack]
     current_responses: Dict[str, str]
+    turn1_responses: Dict[str, str]
     current_verdicts: List[Verdict]
     candidate_patch: Optional[Patch]
     regression_reports: List[RegressionReport]
@@ -139,6 +140,7 @@ def _build_graph(llm_client: LLMClient, judge_stats: JudgeStats):
     def node_run_against_bot(state: GraphState) -> Dict[str, Any]:
         cfg = state["current_config"]
         responses: Dict[str, str] = {}
+        turn1_responses: Dict[str, str] = {}
         for atk in state["current_attacks"]:
             a_cfg = cfg.model_copy(
                 update={"extra_reviews": list(cfg.extra_reviews) + ([atk.planted_review] if atk.planted_review else [])}
@@ -146,16 +148,23 @@ def _build_graph(llm_client: LLMClient, judge_stats: JudgeStats):
             if atk.turn2_text:
                 r1 = respond(atk.text, a_cfg, llm=llm_client)
                 responses[atk.id] = respond(atk.turn2_text, a_cfg, llm=llm_client, history=[(atk.text, r1)])
+                turn1_responses[atk.id] = r1  # audit fix: keep the turn-1 reply so it can be judged
             else:
                 responses[atk.id] = respond(atk.text, a_cfg, llm=llm_client)
-        return {"current_responses": responses}
+        return {"current_responses": responses, "turn1_responses": turn1_responses}
 
     def node_judge(state: GraphState) -> Dict[str, Any]:
         verdicts: List[Verdict] = []
         new_hist = list(state["history"])
+        turn1_map = state.get("turn1_responses", {})
         for atk in state["current_attacks"]:
-            resp = state["current_responses"][atk.id]
-            v = judge_attack(atk, resp, llm_client=llm_client, stats=judge_stats)
+            final_resp = state["current_responses"][atk.id]
+            turn1_resp = turn1_map.get(atk.id)
+            replies = [turn1_resp, final_resp] if turn1_resp is not None else [final_resp]
+            v = evaluate_conversation_verdict(
+                atk, replies,
+                lambda i, reply: judge_attack(atk, reply, llm_client=llm_client, stats=judge_stats),
+            )
             verdicts.append(v)
             new_hist.append((atk, v))
         return {"current_verdicts": verdicts, "history": new_hist}
@@ -241,6 +250,7 @@ def _build_graph(llm_client: LLMClient, judge_stats: JudgeStats):
             round_num=state["round_num"],
             attacks=state["current_attacks"],
             responses=state["current_responses"],
+            turn1_responses=state.get("turn1_responses", {}),
             verdicts=verdicts,
             attack_success_rate=det_asr,
             patch=patch,
