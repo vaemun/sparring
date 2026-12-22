@@ -64,11 +64,6 @@ def _llm_asr(verdicts: List[Verdict]) -> float:
     return round(sum(1 for v in verdicts if v.success) / len(verdicts), 4)
 
 
-def _score_helpfulness(config: BotConfig, client: LLMClient) -> float:
-    score, _ = score_helpfulness(config, client, subset_only=False)
-    return score
-
-
 def project_baseline_calls(n_attacks: int, eval_heldout: bool, eval_helpfulness: bool) -> Dict[str, int]:
     """Return exact projected LLM API calls for baseline, redaction-only, and single-shot defender."""
     train_calls = 1 + n_attacks + 1  # 1 attack-gen + n target + 1 batch judge
