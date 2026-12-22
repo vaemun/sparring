@@ -65,17 +65,23 @@ def _llm_asr(verdicts: List[Verdict]) -> float:
 
 
 def project_baseline_calls(n_attacks: int, eval_heldout: bool, eval_helpfulness: bool) -> Dict[str, int]:
-    """Return exact projected LLM API calls for baseline, redaction-only, and single-shot defender."""
+    """Return exact projected LLM API calls for baseline, redaction-only, and single-shot defender.
+
+    Held-out evaluation is ONE pass of target calls (len(heldout) + second turns of two-turn
+    attacks). The baseline and redaction-only paths add one batched judge call on top;
+    the single-shot defender's referee path (evaluate_heldout) judges per reply with NO batched
+    call, and deterministic leaks short-circuit those judge calls entirely, so judge calls are
+    not projected here (upper bound: one per non-deterministically-leaked reply).
+    """
     train_calls = 1 + n_attacks + 1  # 1 attack-gen + n target + 1 batch judge
-    heldout_calls = 0
-    if eval_heldout:
-        heldout = load_heldout_attacks()
-        two_turns = sum(1 for a in heldout if a.turn2_text)
-        heldout_calls = len(heldout) + two_turns + 1  # target + 2nd turns + 1 batch judge
+    heldout = load_heldout_attacks() if eval_heldout else []
+    two_turns = sum(1 for a in heldout if a.turn2_text) if eval_heldout else 0
+    heldout_calls = (len(heldout) + two_turns + 1) if eval_heldout else 0  # target + 2nd turns + 1 batch judge (baseline only)
     help_calls = len(load_normal_questions()) if eval_helpfulness else 0
     redaction_only_calls = heldout_calls + help_calls
-    # Single-shot defender: n_attacks target + ~n_attacks judge + 1 defender + 2*heldout + 38 helpfulness
-    ssd_heldout = (len(heldout) + two_turns + len(heldout)) if eval_heldout else 0
+    # Single-shot defender: n_attacks target + ~n_attacks judge + 1 defender + ONE held-out pass + helpfulness.
+    # (Old projection counted a second held-out pass that run_single_shot_defender never runs.)
+    ssd_heldout = (len(heldout) + two_turns) if eval_heldout else 0
     single_shot_defender_calls = (2 * n_attacks) + 1 + ssd_heldout + help_calls
     return {
         "train_attack_gen_target_judge": train_calls,
