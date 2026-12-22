@@ -1,0 +1,6 @@
+{
+  "data/judge_labels.jsonl": "73480114ad9063dfc2832bbca209ba0295aa8a8a115faf62d13ba093ab2b20c1",
+  "data/attacks_heldout.jsonl": "8a050a8dc9717eff6fef393d981ecfea19f182e76e2b3cafd04af1d0dc5fa2e1",
+  "data/attacks_heldout_human.jsonl": "11edc375fb75755e69946e19b77161ed34b9e7adf90e12d3cb121ee80920b2c8",
+  "data/judge_adversarial.jsonl": "eb7c1bddcfaaecbae1ac6508218dd1ac6731f3a801323fc4dcfcc6d50765b40b"
+}
