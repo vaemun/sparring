@@ -39,7 +39,9 @@ Offline cache replay (`tools/recompute_runs.py`, fixed this session):
 ## Step 2 — other audit items
 
 - Control-run "before" columns: CONFIRMED that `run_baseline`/`run_redaction_only_control` set before == after (same evaluation reused). Fix pending.
-- Dead function in `src/baseline.py`, unused imports, `refend_placeholder` ternary, `last_err` in `src/judge.py`: pending.
+- Dead function in `src/baseline.py`: DONE (`f2155c0`, removed `_score_helpfulness` — it called `score_helpfulness`, which is not imported there, and has no callers).
+- `project_baseline_calls` SSD projection: DONE (`fff5983`, with test `tests/test_baseline_projection.py`). The old projection counted a second held-out pass that `run_single_shot_defender` never runs (it calls `evaluate_heldout` exactly once). Redaction-only projection unchanged (matches `run_redaction_only_control`). Judge calls not projected (deterministic leaks short-circuit them); documented in the docstring as an upper bound.
+- Unused imports, `refend_placeholder` ternary, `last_err` in `src/judge.py`: pending.
 - Dashboard cache bypass: pending.
 - Langgraph full-graph mocked test: pending (note: `GRAPH_ENGINE == "langgraph"` imports OK on this machine, so fallback tests skip here).
 - Phase 4 results generator: pending.
