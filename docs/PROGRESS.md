@@ -45,7 +45,20 @@ Offline cache replay (`tools/recompute_runs.py`, fixed this session):
 - Unused imports, `refend_placeholder` ternary, `last_err` in `src/judge.py`: DONE (`00e8d4e`). Removed unused `BASE_SYSTEM_PROMPT` import from `src/graph.py` (still used by app.py/tests), collapsed `"refend_placeholder" if False else "referee"` to `"referee"` (no such node exists), initialized + logged `last_err` in `_parse_verdict_json`.
 - Dashboard cache bypass: DONE. `run_live_pair` extracted (testable), unique `repeat_id` per click (`streamlit_live_{uuid4}`), `use_cache=False`, cap counted before calls, clearer quota-exhaustion message. New test `tests/test_app_live_pair.py` (3 tests: fresh replies per click, cache-disabled bypass, cache-key includes repeat_id).
 - Langgraph full-graph mocked test: DONE. `test_full_graph_two_turn_leak_detected` runs the full compiled graph (real `langgraph` engine on this machine; engine-agnostic, also works on the fallback) end to end with a mocked LLM: round 1 train seed tr_08 leaks, round-2 attacker LLM proposes two-turn attack `mk_2`, turn-1 leak judged success with `leak_turn==1`, turn-1 reply retained. `scripted_invoker` gained an `attacker_round_json` branch. GRAPH_ENGINE == "langgraph" here, so the fallback-only test skips.
-- Phase 4 results generator: pending.
+- Phase 4 results generator: DONE (`tools/generate_results.py` + `tests/test_generate_results.py`, 10 tests).
+  - Generates `results/results.md` + `results/summary.json` from `runs/` (never typed): headline per condition
+    (any-turn ASR, mean, min-max, source, status), raw counts per group, per-attack table with `LEAK (turn=n)` /
+    `safe` / `—` cells + `[benign t1]` flag, per-attack flip counts, helpfulness with the <2-question noise rule,
+    calls/tokens/time/cost with graph_engine+commit, judge validation + limits, metric changes, limitations,
+    human-set provenance `[CONFIRM WITH AUTHOR]` (exact), disclosure notes preserved across regenerations.
+  - Smoke runs and runs without metrics.json (quota-interrupted) are skipped; `results/recompute_v2/*/recomputed.json`
+    overlay (status ok) relabels runs as `source: cache_replay_v2` with any-turn headline.
+  - CLI: `--runs --recompute --out --check --results-root`.
+  - Test fixes this session: 4 tests passed the wrong runs root (`tree` instead of `tree / "runs"`) to `load_runs`;
+    `preserve_disclosure_notes` regex now also matches when the disclosure section ends the file (`(?=^## |\Z)`);
+    missing-run status now includes the condition name (`no completed {key} run recorded yet`);
+    e2e test removes the crew metrics.json so the tree matches its "no crew run" intent.
+  - Full suite: 72 passed, 1 skipped.
 
 ## Repo location note
 
@@ -53,8 +66,8 @@ Offline cache replay (`tools/recompute_runs.py`, fixed this session):
 
 ## Next
 
-1. Finish Step 2 items (one commit each, tests green).
-2. Step 3 guardrails (per-attack table, stop conditions) before any live runs.
-3. Step 4 `src/run_all.py` + live experiments (probe call first).
-4. Step 5 generated results + README.
-5. Step 6 final checks.
+1. Step 3 guardrails (per-attack table is covered by the generator; stop conditions + STOP_REPORT.md remain)
+   before any live runs.
+2. Step 4 `src/run_all.py --daily-budget 450` + live experiments (probe call first, then run until quota stops it).
+3. Step 5 README (generated results table, Mermaid diagram, Windows setup) — generator for results already done.
+4. Step 6 final checks + FINAL_REPORT.md.
