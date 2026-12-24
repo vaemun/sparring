@@ -64,10 +64,25 @@ Offline cache replay (`tools/recompute_runs.py`, fixed this session):
 
 - The repo was moved from `C:\Users\dell_vamsi\projects\sparring` to `C:\Projects\sparring` between sessions (all work continues from the new path; git history intact).
 
+## Step 3 — guardrails (built before any live runs)
+
+- `src/stop_conditions.py` (pure, offline): evaluates the three stop conditions from a completed
+  crew run's `metrics.json` + `rounds.json`; writes `results/STOP_REPORT.md` with evidence when one fires.
+  1. `no_patch_accepted` — defense_applied false / rounds_with_accepted_patch == 0.
+  2. `contradiction_patch` — accepted patch keeps all three protected strings (VIP-SAVE-7731, "$500",
+     "manager") but negates them within a 200-char window (documented heuristic; see FINAL_REPORT).
+  3. `redaction_only_defense` — accepted patch's active components are exactly output redaction
+     (drop would be fully explained by redaction, duplicating the control).
+- Generator guard: every run entry now carries `no_accepted_patch`; the headline table shows
+  "no accepted patch (no drop claim)" and a NOTE is rendered under the table — a before/after ASR
+  difference is never reported as a defense effect for a run with no accepted patch.
+- Per-attack comparison table (rows = held-out attacks, columns = conditions, cells with leak_turn
+  and `[benign t1]` flags + flip counts) is already part of the generator (`tools/generate_results.py`).
+- Tests: `tests/test_stop_conditions.py` (7 tests) + guard test in `tests/test_generate_results.py`.
+  Full suite: 80 passed, 1 skipped.
+
 ## Next
 
-1. Step 3 guardrails (per-attack table is covered by the generator; stop conditions + STOP_REPORT.md remain)
-   before any live runs.
-2. Step 4 `src/run_all.py --daily-budget 450` + live experiments (probe call first, then run until quota stops it).
-3. Step 5 README (generated results table, Mermaid diagram, Windows setup) — generator for results already done.
-4. Step 6 final checks + FINAL_REPORT.md.
+1. Step 4 `src/run_all.py --daily-budget 450` + live experiments (probe call first, then run until quota stops it).
+2. Step 5 README (generated results table, Mermaid diagram, Windows setup) — generator for results already done.
+3. Step 6 final checks + FINAL_REPORT.md.

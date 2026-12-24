@@ -248,7 +248,10 @@ def build_summary(runs: List[RunRecord], attacks: List[Any],
                 "rounds_with_accepted_patch": m.get("rounds_with_accepted_patch"),
                 "rounds_without_accepted_patch": m.get("rounds_without_accepted_patch"),
                 "heldout_asr": r.asr_after_or_before(),
+                "heldout_asr_before": m.get("heldout_asr_before"),
                 "heldout_any_turn_asr": r.headline_any_turn_asr(),
+                "no_accepted_patch": not (bool(m.get("defense_applied")) and
+                                           (m.get("rounds_with_accepted_patch") or 0) > 0),
                 "heldout_raw_counts": m.get("heldout_raw_counts", {}),
                 "helpfulness": helpfulness_summary(r),
                 "llm_calls": m.get("llm_calls"), "cache_hits": m.get("cache_hits"),
@@ -350,9 +353,20 @@ def render_markdown(summary: Dict[str, Any], disclosure: str) -> str:
         mean_s = f"{mean:.4f}" if mean is not None else "-"
         sources = ", ".join(r["source"] for r in runs)
         asrs_s = "; ".join(f"{a:.4f}" for a in asrs)
+        no_patch = all(r.get("no_accepted_patch") for r in runs)
+        status = "no accepted patch (no drop claim)" if no_patch else "ok"
         lines.append(f"| {info['label']} | {len(runs)} | {asrs_s} | {mean_s} | "
-                     f"{rng} | {sources} | ok |")
+                     f"{rng} | {sources} | {status} |")
     lines.append("")
+    # Guard: never present a before/after ASR difference as a defense effect
+    # when no patch was accepted in the run.
+    for prefix, info in CONDITIONS.items():
+        c = summary["conditions"].get(info["key"], {})
+        for r in c.get("runs", []):
+            if r.get("no_accepted_patch"):
+                lines.append(f"> NOTE: {info['label']} ({r['repeat_id']}): no patch was "
+                             "accepted in this run; any before/after ASR difference is "
+                             "NOT a defense effect and is not reported as a drop.")
 
     # Raw counts per group
     lines.append("## Raw counts (held-out, by group)\n")

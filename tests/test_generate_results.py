@@ -263,6 +263,19 @@ def test_render_markdown_says_crew_missing_when_absent(tree):
     assert "no completed crew run recorded yet" in md
 
 
+def test_no_accepted_patch_guard(tree):
+    records = load_runs(tree / "runs", tree / "results" / "recompute_v2")
+    s = build_summary(records, ATTACKS, None)
+    b = s["conditions"]["baseline"]["runs"][0]
+    # unpatched baseline: no patch was accepted -> flagged, never a drop claim
+    assert b["no_accepted_patch"] is True
+    ro0 = s["conditions"]["redaction_only"]["runs"][0]
+    assert ro0["no_accepted_patch"] is False
+    md = render_markdown(s, "")
+    assert "no accepted patch (no drop claim)" in md
+    assert "NOT a defense effect" in md
+
+
 def test_end_to_end_main(tree, tmp_path, monkeypatch):
     """Run the CLI on the synthetic tree; check both output files are written."""
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
