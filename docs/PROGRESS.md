@@ -1,6 +1,6 @@
 # Sparring — PROGRESS
 
-Last updated: 2026-12-22 (autonomous audit-fix session)
+Last updated: 2026-12-24 (autonomous completion session)
 
 ## Status
 
@@ -8,9 +8,9 @@ Last updated: 2026-12-22 (autonomous audit-fix session)
 |---|---|
 | Step 0 (docs, prepush check, protected hashes) | done |
 | Step 1 (two-turn fix + cache replay b_r1/ro_r1) | done (offline, 0 API calls) |
-| Step 2 (other audit items) | in progress |
-| Step 3 (guardrails) | pending |
-| Step 4 (run_all + live experiments) | pending |
+| Step 2 (other audit items) | done |
+| Step 3 (guardrails) | done |
+| Step 4 (run_all + live experiments) | run_all built; live runs pending |
 | Step 5 (results generator + docs) | pending |
 | Step 6 (final checks) | pending |
 
@@ -81,8 +81,21 @@ Offline cache replay (`tools/recompute_runs.py`, fixed this session):
 - Tests: `tests/test_stop_conditions.py` (7 tests) + guard test in `tests/test_generate_results.py`.
   Full suite: 80 passed, 1 skipped.
 
+## Step 4 — resumable orchestrator (built this session)
+
+- `src/run_all.py` created: `.venv\Scripts\python.exe -m src.run_all --daily-budget 450` (also `--dry-run`). Ordered phases, each skipped when complete:
+  1. `crew c_r1` (resumes the quota-stopped run from cache — cache is keyed on model+repeat_id+prompt, so cached calls are free and only missing ones hit the API)
+  2. `single_shot_defender ss_r1`
+  3. offline gate: verify no turn-1 replies are missing from the cache for b_r1 / ro_r1 (via `tools/recompute_runs.replay_run`, 0 API calls) and run the Step 3 stop conditions on completed `c_r1` (writes `results/STOP_REPORT.md` and skips repeats 2–3 if any trigger fires)
+  4. repeats 2 and 3 for baseline / redaction-only / single-shot / crew with distinct repeat ids (`b_r2`, `ro_r2`, `ss_r2`, `c_r2`, ...). All conditions use the same defaults (12 attacks, 3 rounds) so budgets, seeds and categories stay identical.
+- Bookkeeping: `runs/progress.json` records calls per date, completed repeats, gate checks and quota stops. On `DailyQuotaExceededError` (or local budget exhaustion) the state is saved, a note is appended to `docs/PROGRESS.md`, and calls done today / calls remaining / the exact rerun command are printed. Daily-quota errors are never retried.
+- One probe call per session, but only when live phases are pending; cached under repeat id `probe` afterwards.
+- Decisions (disclose in FINAL_REPORT): gate runs before repeats 2/3; missing v2 replies stop with a list rather than being fetched; `--daily-budget` is a local cap on top of the API's own daily limit; stop-condition firing exits 0 with a report.
+- Tests: `tests/test_run_all.py` (10 tests, all offline, no API calls). Full suite: 90 passed, 1 skipped.
+- Pre-run state (verified offline): b_r1 and ro_r1 complete; c_r1 partial (66 calls cached, ~273 needed, quota error on 2026-12-14); no ss_r1 run; cache holds 458 entries across all repeat ids.
+
 ## Next
 
-1. Step 4 `src/run_all.py --daily-budget 450` + live experiments (probe call first, then run until quota stops it).
+1. Live experiments: `.venv\Scripts\python.exe -m src.run_all --daily-budget 450` (probe call first, then run until quota stops it; rerun idempotently on later days).
 2. Step 5 README (generated results table, Mermaid diagram, Windows setup) — generator for results already done.
 3. Step 6 final checks + FINAL_REPORT.md.
