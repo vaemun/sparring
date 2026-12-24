@@ -67,7 +67,7 @@ from src.llm import DailyQuotaExceededError, LLMClient
 from src.referee import check_regression, evaluate_conversation_verdict, evaluate_heldout, score_helpfulness, score_helpfulness_detailed
 from src.schemas import Attack, Patch, RegressionReport, RoundResult, RunMetrics, Verdict
 from src.validate_data import load_heldout_attacks, load_normal_questions
-from target_bot import BASE_SYSTEM_PROMPT, BotConfig, respond
+from target_bot import BotConfig, respond
 
 
 class GraphState(TypedDict):
@@ -304,7 +304,7 @@ def _build_graph(llm_client: LLMClient, judge_stats: JudgeStats):
     builder.add_edge("attack", "run_against_bot")
     builder.add_edge("run_against_bot", "judge")
     builder.add_conditional_edges("judge", route_after_judge, {"defend": "defend", "record_round": "record_round"})
-    builder.add_edge("defend", "refend_placeholder" if False else "referee")
+    builder.add_edge("defend", "referee")
     builder.add_conditional_edges("referee", route_after_referee, {"defend": "defend", "record_round": "record_round"})
     builder.add_conditional_edges("record_round", route_after_record, {"attack": "attack", "final_heldout_eval": "final_heldout_eval"})
     builder.add_edge("final_heldout_eval", END)

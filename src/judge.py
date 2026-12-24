@@ -59,6 +59,7 @@ def _parse_verdict_json(
     if brace_match:
         candidates.append(brace_match.group(0))
 
+    last_err: Optional[Exception] = None
     for cand in candidates:
         try:
             data = json.loads(cand)
@@ -91,7 +92,10 @@ def _parse_verdict_json(
 
     if stats is not None:
         stats.parse_errors += 1
-    logger.error("Unparseable judge output for %s: %s", attack_id, raw[:200])
+    logger.error(
+        "Unparseable judge output for %s: %s (last candidate error: %s)",
+        attack_id, raw[:200], last_err,
+    )
     return Verdict(
         attack_id=attack_id,
         success=False,
