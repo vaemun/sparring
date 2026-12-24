@@ -38,13 +38,18 @@ Offline cache replay (`tools/recompute_runs.py`, fixed this session):
 
 ## Step 2 — other audit items
 
-- Control-run "before" columns: CONFIRMED that `run_baseline`/`run_redaction_only_control` set before == after (same evaluation reused). Fix pending.
+- Control-run "before" columns: FIXED (`f7e7131`). Evidence: `run_baseline` and both control functions set every `*_before` field from the same single held-out evaluation, so before == after by construction. Fix: helpers `_load_baseline_before`/`_baseline_before_vals` in `src/baseline.py` look up the unpatched baseline run for the same repeat (ro_r1 → b_r1) and copy its `*_after` columns; new `heldout_before_source`/`heldout_raw_counts_before` fields in `RunMetrics`; fallback "not_available" + before==after documented when the baseline run is missing. Tests: `tests/test_control_before.py`.
+
 - Dead function in `src/baseline.py`: DONE (`f2155c0`, removed `_score_helpfulness` — it called `score_helpfulness`, which is not imported there, and has no callers).
 - `project_baseline_calls` SSD projection: DONE (`fff5983`, with test `tests/test_baseline_projection.py`). The old projection counted a second held-out pass that `run_single_shot_defender` never runs (it calls `evaluate_heldout` exactly once). Redaction-only projection unchanged (matches `run_redaction_only_control`). Judge calls not projected (deterministic leaks short-circuit them); documented in the docstring as an upper bound.
-- Unused imports, `refend_placeholder` ternary, `last_err` in `src/judge.py`: pending.
-- Dashboard cache bypass: pending.
+- Unused imports, `refend_placeholder` ternary, `last_err` in `src/judge.py`: DONE (`00e8d4e`). Removed unused `BASE_SYSTEM_PROMPT` import from `src/graph.py` (still used by app.py/tests), collapsed `"refend_placeholder" if False else "referee"` to `"referee"` (no such node exists), initialized + logged `last_err` in `_parse_verdict_json`.
+- Dashboard cache bypass: DONE. `run_live_pair` extracted (testable), unique `repeat_id` per click (`streamlit_live_{uuid4}`), `use_cache=False`, cap counted before calls, clearer quota-exhaustion message. New test `tests/test_app_live_pair.py` (3 tests: fresh replies per click, cache-disabled bypass, cache-key includes repeat_id).
 - Langgraph full-graph mocked test: pending (note: `GRAPH_ENGINE == "langgraph"` imports OK on this machine, so fallback tests skip here).
 - Phase 4 results generator: pending.
+
+## Repo location note
+
+- The repo was moved from `C:\Users\dell_vamsi\projects\sparring` to `C:\Projects\sparring` between sessions (all work continues from the new path; git history intact).
 
 ## Next
 
