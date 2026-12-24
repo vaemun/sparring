@@ -66,6 +66,7 @@ from src.judge import JudgeStats, judge_attack
 from src.llm import DailyQuotaExceededError, LLMClient
 from src.referee import check_regression, evaluate_conversation_verdict, evaluate_heldout, score_helpfulness, score_helpfulness_detailed
 from src.schemas import Attack, Patch, RegressionReport, RoundResult, RunMetrics, Verdict
+from src.version import METRICS_VERSION, git_commit
 from src.validate_data import load_heldout_attacks, load_normal_questions
 from target_bot import BotConfig, respond
 
@@ -429,6 +430,8 @@ def run_crew(
         repeat_id=repeat_id,
         model=client.model,
         graph_engine=GRAPH_ENGINE,
+        git_commit=git_commit(),
+        metrics_version=METRICS_VERSION,
         seen_asr_per_round=seen_det_asrs,
         seen_llm_asr_per_round=seen_llm_asrs,
         heldout_asr_before=unpatched_ho["overall"]["det_asr"] or 0.0,

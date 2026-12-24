@@ -102,6 +102,8 @@ class RunMetrics(BaseModel):
     repeat_id: str
     model: str
     graph_engine: Optional[str] = None
+    git_commit: Optional[str] = None
+    metrics_version: Optional[str] = None
     seen_asr_per_round: List[float] = Field(default_factory=list)
     seen_llm_asr_per_round: List[float] = Field(default_factory=list)
     heldout_asr_before: float = 0.0

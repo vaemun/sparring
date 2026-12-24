@@ -222,6 +222,9 @@ def test_baseline_heldout_two_turn_any_turn_asr(tmp_path):
 
     n_heldout = len(load_heldout_attacks())
     assert metrics.heldout_asr_before == round(4 / n_heldout, 4)
+    # Run provenance must be recorded (git_commit + metrics_version).
+    assert metrics.git_commit, "metrics.json must record the git commit"
+    assert metrics.metrics_version == "v2", "metrics.json must record the metrics version"
 
 
 # ---------------------------------------------------------------------------
