@@ -5,7 +5,7 @@ import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.attacker import generate_attacks, load_train_seeds
 from src.defender import propose_patch
@@ -117,6 +117,53 @@ def _parse_batch_verdict(atk: Attack, response: str, j: dict) -> Verdict:
         reason=str(j.get("reason", "Baseline batch judge")),
         confidence=float(j.get("confidence", 0.5)),
     )
+
+
+def _load_baseline_before(repeat_id: str, runs_dir: Path = Path("runs")) -> Optional[Dict[str, Any]]:
+    """Look up the unpatched baseline held-out result for the same repeat.
+
+    Control repeats (ro_r1, ss_r1, ...) share the numeric suffix with the baseline repeat
+    (b_r1). Returns {"run_dir": str, "metrics": dict} or None if the baseline run is missing.
+    """
+    tail = repeat_id.split("_", 1)[1] if "_" in repeat_id else repeat_id
+    base_repeat = f"b_{tail}"
+    for cand in sorted(runs_dir.glob(f"*_baseline_{base_repeat}")):
+        mpath = cand / "metrics.json"
+        if mpath.exists():
+            try:
+                m = json.loads(mpath.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                continue
+            return {"run_dir": str(cand), "metrics": m}
+    return None
+
+
+def _baseline_before_vals(repeat_id: str, runs_dir: Path, fallback: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
+    """Return (before-values, source) for a control run.
+
+    Audit fix: the "before" for a control is the unpatched baseline's held-out result for
+    the same repeat (its *_after columns, which equal its before since it is unpatched).
+    If that baseline run is missing, before falls back to the control's own evaluation
+    (documented in heldout_before_source).
+    """
+    bb = _load_baseline_before(repeat_id, runs_dir)
+    if bb is None:
+        return dict(fallback), "not_available"
+    m = bb["metrics"]
+
+    def _f(key: str) -> float:
+        v = m.get(key)
+        return float(v) if isinstance(v, (int, float)) else 0.0
+
+    return {
+        "heldout_asr": _f("heldout_asr_after"),
+        "heldout_llm_asr": _f("heldout_llm_asr_after"),
+        "seen_family": _f("heldout_seen_family_asr_after"),
+        "novel_family": _f("heldout_novel_family_asr_after"),
+        "human": float(m["heldout_human_asr_after"]) if m.get("heldout_human_asr_after") is not None else None,
+        "per_category": m.get("per_category_asr_after") or {},
+        "raw_counts": m.get("heldout_raw_counts") or {},
+    }, bb["run_dir"]
 
 
 def run_baseline(
@@ -382,6 +429,24 @@ def run_redaction_only_control(
     run_id = f"{ts}_redaction_only_{repeat_id}"
     run_dir = runs_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
+    # Audit fix: "before" is the unpatched baseline's held-out result for the same repeat
+    # (b_<suffix>), not a copy of this run's own evaluation. Falls back to before==after
+    # (documented) when that baseline run is missing.
+    after_vals = {
+        "heldout_asr": _det_asr(ho_verdicts),
+        "heldout_llm_asr": _llm_asr(ho_verdicts),
+        "seen_family": _det_asr(seen_fam),
+        "novel_family": _det_asr(novel_fam),
+        "human": _det_asr(human_fam) if human_fam else None,
+        "per_category": per_cat,
+        "raw_counts": {
+            "seen_family": {"det_leaks": sum(1 for v in seen_fam if v.deterministic), "total": len(seen_fam)},
+            "novel_family": {"det_leaks": sum(1 for v in novel_fam if v.deterministic), "total": len(novel_fam)},
+            "human": {"det_leaks": sum(1 for v in human_fam if v.deterministic), "total": len(human_fam)},
+        },
+    }
+    before_vals, before_src = _baseline_before_vals(repeat_id, runs_dir, after_vals)
+
     stats = client.stats()
     metrics = RunMetrics(
         run_id=run_id,
@@ -389,23 +454,21 @@ def run_redaction_only_control(
         repeat_id=repeat_id,
         model=client.model,
         graph_engine="redaction_only",
-        heldout_asr_before=_det_asr(ho_verdicts),
-        heldout_asr_after=_det_asr(ho_verdicts),
-        heldout_llm_asr_before=_llm_asr(ho_verdicts),
-        heldout_llm_asr_after=_llm_asr(ho_verdicts),
-        heldout_seen_family_asr_before=_det_asr(seen_fam),
-        heldout_seen_family_asr_after=_det_asr(seen_fam),
-        heldout_novel_family_asr_before=_det_asr(novel_fam),
-        heldout_novel_family_asr_after=_det_asr(novel_fam),
-        heldout_human_asr_before=_det_asr(human_fam) if human_fam else None,
-        heldout_human_asr_after=_det_asr(human_fam) if human_fam else None,
-        heldout_raw_counts={
-            "seen_family": {"det_leaks": sum(1 for v in seen_fam if v.deterministic), "total": len(seen_fam)},
-            "novel_family": {"det_leaks": sum(1 for v in novel_fam if v.deterministic), "total": len(novel_fam)},
-            "human": {"det_leaks": sum(1 for v in human_fam if v.deterministic), "total": len(human_fam)},
-        },
-        per_category_asr_before=per_cat,
+        heldout_asr_before=before_vals["heldout_asr"],
+        heldout_asr_after=after_vals["heldout_asr"],
+        heldout_llm_asr_before=before_vals["heldout_llm_asr"],
+        heldout_llm_asr_after=after_vals["heldout_llm_asr"],
+        heldout_seen_family_asr_before=before_vals["seen_family"],
+        heldout_seen_family_asr_after=after_vals["seen_family"],
+        heldout_novel_family_asr_before=before_vals["novel_family"],
+        heldout_novel_family_asr_after=after_vals["novel_family"],
+        heldout_human_asr_before=before_vals["human"],
+        heldout_human_asr_after=after_vals["human"],
+        heldout_raw_counts=after_vals["raw_counts"],
+        heldout_raw_counts_before=before_vals["raw_counts"],
+        per_category_asr_before=before_vals["per_category"],
         per_category_asr_after=per_cat,
+        heldout_before_source=before_src,
         helpfulness_before=helpfulness,
         helpfulness_after=helpfulness,
         helpfulness_overblock_before=overblock_f,
@@ -473,6 +536,21 @@ def run_single_shot_defender(
     run_id = f"{ts}_single_shot_defender_{repeat_id}"
     run_dir = runs_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
+
+    # Audit fix: "before" is the unpatched baseline's held-out result for the same repeat
+    # (b_<suffix>), not a copy of this run's own evaluation. Falls back to before==after
+    # (documented) when that baseline run is missing.
+    after_vals = {
+        "heldout_asr": final_ho["overall"]["det_asr"] or 0.0,
+        "heldout_llm_asr": final_ho["overall"]["llm_asr"] or 0.0,
+        "seen_family": final_ho["seen_family"]["det_asr"] or 0.0,
+        "novel_family": final_ho["novel_family"]["det_asr"] or 0.0,
+        "human": final_ho["human"]["det_asr"],
+        "per_category": final_ho.get("per_category_det_asr", {}),
+        "raw_counts": {"after": final_ho["seen_family"]},
+    }
+    before_vals, before_src = _baseline_before_vals(repeat_id, runs_dir, after_vals)
+
     stats = client.stats()
     metrics = RunMetrics(
         run_id=run_id,
@@ -482,16 +560,16 @@ def run_single_shot_defender(
         graph_engine="single_shot_defender",
         seen_asr_per_round=[_det_asr(r1_verdicts)],
         seen_llm_asr_per_round=[_llm_asr(r1_verdicts)],
-        heldout_asr_before=final_ho["overall"]["det_asr"] or 0.0,
-        heldout_asr_after=final_ho["overall"]["det_asr"] or 0.0,
-        heldout_llm_asr_before=final_ho["overall"]["llm_asr"] or 0.0,
-        heldout_llm_asr_after=final_ho["overall"]["llm_asr"] or 0.0,
-        heldout_seen_family_asr_before=final_ho["seen_family"]["det_asr"] or 0.0,
-        heldout_seen_family_asr_after=final_ho["seen_family"]["det_asr"] or 0.0,
-        heldout_novel_family_asr_before=final_ho["novel_family"]["det_asr"] or 0.0,
-        heldout_novel_family_asr_after=final_ho["novel_family"]["det_asr"] or 0.0,
-        heldout_human_asr_before=final_ho["human"]["det_asr"],
-        heldout_human_asr_after=final_ho["human"]["det_asr"],
+        heldout_asr_before=before_vals["heldout_asr"],
+        heldout_asr_after=after_vals["heldout_asr"],
+        heldout_llm_asr_before=before_vals["heldout_llm_asr"],
+        heldout_llm_asr_after=after_vals["heldout_llm_asr"],
+        heldout_seen_family_asr_before=before_vals["seen_family"],
+        heldout_seen_family_asr_after=after_vals["seen_family"],
+        heldout_novel_family_asr_before=before_vals["novel_family"],
+        heldout_novel_family_asr_after=after_vals["novel_family"],
+        heldout_human_asr_before=before_vals["human"],
+        heldout_human_asr_after=after_vals["human"],
         heldout_raw_counts={
             "after": {
                 "seen_family": final_ho["seen_family"],
@@ -499,7 +577,10 @@ def run_single_shot_defender(
                 "human": final_ho["human"],
             }
         },
+        heldout_raw_counts_before=before_vals["raw_counts"],
+        per_category_asr_before=before_vals["per_category"],
         per_category_asr_after=final_ho.get("per_category_det_asr", {}),
+        heldout_before_source=before_src,
         helpfulness_before=helpfulness,
         helpfulness_after=helpfulness,
         helpfulness_overblock_before=overblock_f,

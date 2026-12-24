@@ -114,7 +114,9 @@ class RunMetrics(BaseModel):
     heldout_novel_family_asr_after: float = 0.0
     heldout_human_asr_before: Optional[float] = None
     heldout_human_asr_after: Optional[float] = None
+    heldout_before_source: Optional[str] = None  # where the "before" column came from (baseline run dir, or "not_available")
     heldout_raw_counts: Dict[str, Any] = Field(default_factory=dict)
+    heldout_raw_counts_before: Dict[str, Any] = Field(default_factory=dict)
     per_category_asr_before: Dict[str, float] = Field(default_factory=dict)
     per_category_asr_after: Dict[str, float] = Field(default_factory=dict)
     helpfulness_before: float = 0.0
