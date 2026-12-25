@@ -239,16 +239,48 @@ Note: `docs/PROGRESS.md` is updated after every logical change (this file).
 - `--phases` / `--override-stop` flags are my design (not user-approved);
   small, tested, disclosed.
 
+## Item 6 — live run (done; quota stopped it)
+
+- `.venv/Scripts/python.exe -m src.run_all --dry-run`: full plan = 604 live
+  calls ≈ 2 days at 450/day.
+- Live run `.venv/Scripts/python.exe -m src.run_all --daily-budget 450
+  --phases crew:c_r2,single_shot_defender:ss_r2 --override-stop`:
+  - `ss_r2` **completed**: 120 live calls, 4 cache hits, ~$0.0081.
+    `defense_applied=False` — the round-1 patch was again rejected by the benign
+    checks (same failure mode as `ss_r1`: broad 'manager' input-block patterns
+    and output-redaction patterns hitting benign questions/replies). Before
+    ASR 0.4412; no after evaluation (no patch accepted → no drop claim).
+  - `c_r2` **stopped by the daily quota** after 29 live calls (~310 still
+    needed, worst case). Clean stop; partial replies are in the cache, so
+    rerunning `crew:c_r2` resumes from cache (keyed by repeat id).
+  - Gate override recorded in `runs/progress.json` (`overridden: true`,
+    reason "user decision 2026-12-25: proceed to new repeats despite the c_r1
+    gate trigger").
+- `results/` NOT regenerated yet (c_r2 incomplete); current results still show
+  c_r1 STOPPED (facts_removed); `ss_r2` not yet reported.
+
 ## Next
 
-1. Item 6: `.venv/Scripts/python.exe -m src.run_all --dry-run`, then ONE probe
-   call, then live `c_r2` + `ss_r2` via
-   `--phases crew:c_r2,single_shot_defender:ss_r2 --override-stop` (gate fired
-   previously; user decision to proceed under new rules recorded by the flag).
-2. Regenerate results/README after the runs; `tools/prepush_check.py`; push.
+1. **Tomorrow (fresh 450-call day)** — resume the partial crew run:
+   `.venv/Scripts/python.exe -m src.run_all --daily-budget 450 --phases crew:c_r2`
+   (the gate override is already recorded in progress.json, so no flag is
+   needed; the plan is c_r2 only — b_r2/ro_r2 deliberately not queued per the
+   user's "reuse b_r1 and ro_r1" decision. Note: the bare rerun command printed
+   by the orchestrator would queue the FULL plan, starting with b_r2/ro_r2.)
+2. When c_r2 completes: regenerate results + README
+   (`tools/generate_results.py`, `tools/update_readme.py`), then
+   `tools/prepush_check.py` and push. `v1.0` tag only if Phase 4 is complete.
 
 ## Call counts
 
-- Live calls this session (2026-12-25): **0** so far (all work offline).
-- `runs/progress.json` last recorded: 345 calls on 2026-12-24 (yesterday's
-  budget day). Today is a fresh day: full 450-call budget available.
+- Live calls 2026-12-25: **120 successful** (ss_r2) + 29 c_r2 calls before the
+  server reported the quota exhausted (429 RESOURCE_EXHAUSTED on
+  gemini-2.5-flash). Orchestrator: "Calls remaining: 330 (of 450)"; c_r2 needs
+  ~310 more → fits tomorrow's budget.
+## Quota stop (2026-12-25)
+
+Daily quota exhausted during crew c_r2: Daily quota exhausted: Error calling model 'gemini-2.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan 
+
+- Calls done today: 120
+- Calls remaining today (of 450): 330
+- Rerun tomorrow: `.venv\Scripts\python.exe -m src.run_all --daily-budget 450` (idempotent; resumes from cache)
