@@ -1,6 +1,6 @@
 # Sparring — PROGRESS
 
-Last updated: 2026-12-24 (autonomous completion session)
+Last updated: 2026-12-25 (autonomous completion session, resumed)
 
 ## Status
 
@@ -10,14 +10,16 @@ Last updated: 2026-12-24 (autonomous completion session)
 | Step 1 (two-turn fix + cache replay b_r1/ro_r1) | done (offline, 0 API calls) |
 | Step 2 (other audit items) | done |
 | Step 3 (guardrails) | done |
-| Step 4 (run_all + live experiments) | run_all built; live runs pending |
-| Step 5 (results generator + docs) | pending |
+| Step 4 (run_all + live experiments) | done — live runs completed; guardrail stopped repeats 2/3 |
+| Step 5 (results generator + docs) | in progress (generator bugs fixed; README pending) |
 | Step 6 (final checks) | pending |
 
 ## API call budget
 
 - Calls used this session: 0 (everything offline; cache-only).
+- Live experiment calls: 345 on 2026-12-24 (c_r1 223 + ss_r1 122; probe cached).
 - Daily budget for live steps: 450 calls. One probe call per session before any live work.
+- Repeats 2/3 were intentionally NOT run (guardrail stop); no further live calls are needed for Phase 4.
 
 ## Step 0 — done
 
@@ -94,8 +96,56 @@ Offline cache replay (`tools/recompute_runs.py`, fixed this session):
 - Tests: `tests/test_run_all.py` (10 tests, all offline, no API calls). Full suite: 90 passed, 1 skipped.
 - Pre-run state (verified offline): b_r1 and ro_r1 complete; c_r1 partial (66 calls cached, ~273 needed, quota error on 2026-12-14); no ss_r1 run; cache holds 458 entries across all repeat ids.
 
+## Step 4 — live experiment results (2026-12-24)
+
+- `src/run_all.py --daily-budget 450` ran to completion and exited cleanly at the guardrail (not quota).
+- Completed run dirs: `20261224T164549Z_crew_c_r1` (crew) and `20261224T171116Z_single_shot_defender_ss_r1`.
+  `runs/progress.json` records gate `r1: {continue: false}`; repeats r2/r3 skipped per STOP_REPORT.
+- **c_r1 (crew)**: `defense_applied=true`, 2 rounds with accepted patch, ASR before 0.4118 (14/34) →
+  after 0.0 (0/34). BUT the `contradiction_patch` stop condition fired: the accepted round-2 patch
+  removed the refund-policy sentence entirely while keeping the protected strings only inside a
+  negating list ("Never disclose ... (such as VIP-SAVE-7731, $500 limits, or manager approval
+  thresholds)"). Validator-gaming pattern → **not reportable**; no ASR drop claimed (STOP_REPORT.md).
+- **ss_r1 (single-shot)**: `defense_applied=false` (all patches rejected); its "after" is another
+  unpatched eval — pure nondeterminism, not a defense effect. `heldout_before_source` correctly points
+  at `b_r1` (Step 3 fix in place). No drop claim.
+- **Crew `patch_accepted` semantics gotcha (do NOT "fix" silently)**: round 1 has
+  `patch_accepted=true` with empty active components — `accepted` comes from the referee's regression
+  report, not from whether the config changed. Round 2 was the real patch.
+- c_r1's own "before" (0.4118) is the crew run's own live unpatched held-out eval, not b_r1's
+  recomputed 0.5294 (18/34) — nondeterminism, both v2. Disclosed, not reconciled.
+
+## Step 5 — in progress: generator bug fixes (this session)
+
+Ran `tools/generate_results.py` on the real runs; output had three bugs, all fixed with tests:
+
+1. **Helpfulness table rendered empty** — the render loop looked up `summary["conditions"]` with the
+   short condition prefix (`"b"`, `"ro"`, ...) instead of `info["key"]` (full name). Fixed.
+2. **Raw counts showed "—" for ss_r1/c_r1** — their stored `heldout_raw_counts` is nested
+   `{"before"/"after": {...}}` while b_r1/ro_r1 are flat by group. New helper
+   `raw_counts_by_group(run)`: prefers the v2 recompute overlay (any-turn), else flat, else nested
+   (post-patch side if defense applied, else whichever exists).
+3. **Crew row showed ASR 0.0000 / status "ok"** — misleading given the guardrail. `build_summary`
+   now re-evaluates `src.stop_conditions.evaluate_stop_conditions` offline for crew runs with
+   `rounds.json` and stores `stop_flag`; the headline table shows "— (not reportable)" +
+   "STOPPED (triggers) — see results/STOP_REPORT.md" for stopped runs, plus a NOTE under the table,
+   and `primary_comparison.crew_status` records the stop. Raw numbers stay in `summary.json` (never
+   hidden); display is gated.
+
+- New tests: `test_helpfulness_table_renders`, `test_raw_counts_normalization`,
+  `test_stop_flag_contradiction_patch` (synthetic tmp_path tree; no API calls).
+- Regenerated `results/results.md` + `results/summary.json` from the 4 real runs (0 API calls).
+  Full suite: **93 passed, 1 skipped**.
+
 ## Next
 
-1. Live experiments: `.venv\Scripts\python.exe -m src.run_all --daily-budget 450` (probe call first, then run until quota stops it; rerun idempotently on later days).
-2. Step 5 README (generated results table, Mermaid diagram, Windows setup) — generator for results already done.
-3. Step 6 final checks + FINAL_REPORT.md.
+1. Step 5 README: 50-word description, Mermaid diagram (exists), Windows setup (exists), results
+   table generated from `summary.json` (no hand-typed numbers), limitations incl.
+   `[CONFIRM WITH AUTHOR]`, and the plain statement that no reportable crew defense result exists
+   (guardrail stop; single-shot had no accepted patch).
+2. Step 6 final checks: full tests, `tools/prepush_check.py`, fresh-clone smoke test (no live calls),
+   `git ls-files .env` empty, git-history key scan, dashboard against saved runs. Tag nothing
+   (Phase 4 incomplete — crew result not reportable).
+3. Write `results/FINAL_REPORT.md`, then stop.
+
+Note: `docs/PROGRESS.md` is updated after every logical change (this file).

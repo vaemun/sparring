@@ -19,12 +19,15 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:  # allow `python tools/generate_results.py`
+    sys.path.insert(0, str(REPO_ROOT))
 GENERATOR = "tools/generate_results.py"
 HUMAN_SET_PROVENANCE = "[CONFIRM WITH AUTHOR]"
 
@@ -80,6 +83,7 @@ class RunRecord:
     metrics: Dict[str, Any]
     recompute: Optional[Dict[str, Any]] = None
     source: str = "stored_metrics"
+    run_dir: Optional[Path] = None  # set by load_runs; used for crew stop-flag checks
 
     @property
     def per_attack(self) -> Optional[List[Dict[str, Any]]]:
@@ -136,7 +140,8 @@ def load_runs(runs_dir: Path, recompute_dir: Path) -> List[RunRecord]:
             source = "stored_metrics"
         records.append(RunRecord(run_id=run_dir.name, repeat_id=repeat_id,
                                  condition=condition, metrics=metrics,
-                                 recompute=recompute, source=source))
+                                 recompute=recompute, source=source,
+                                 run_dir=run_dir))
     return records
 
 
@@ -193,6 +198,40 @@ def flip_counts(cells_a: Dict[str, Any], cells_b: Dict[str, Any]) -> Dict[str, L
     return out
 
 
+def raw_counts_by_group(run: RunRecord) -> Dict[str, Dict[str, Any]]:
+    """Flat per-group det_leaks/total for one run, normalizing stored shapes.
+
+    Preference order:
+    1. v2 per-attack recompute overlay (any-turn success per attack);
+    2. stored flat counts ({group: {det_leaks, total}});
+    3. stored nested counts ({'before'|'after': {group: {...}}}):
+       pick the post-patch side if defense was applied, else pre-patch,
+       falling back to whichever side exists.
+    """
+    pa = run.per_attack
+    if pa:
+        out: Dict[str, Dict[str, Any]] = {}
+        for g in GROUPS:
+            rows = [x for x in pa if x.get("group") == g]
+            out[g] = {"det_leaks": sum(1 for x in rows if x.get("success")),
+                      "total": len(rows)}
+        return out
+    rc = run.metrics.get("heldout_raw_counts") or {}
+    vals = [v for v in rc.values() if isinstance(v, dict)]
+    if vals and all("total" in v for v in vals):
+        return {g: rc.get(g, {}) for g in GROUPS}
+    # Nested {'before'/'after': {...}} shape.
+    side = "after" if (run.metrics.get("defense_applied") or
+                       run.metrics.get("heldout_asr_after")) else "before"
+    if rc.get(side):
+        return rc[side]
+    if rc.get("after"):
+        return rc["after"]
+    if rc.get("before"):
+        return rc["before"]
+    return {}
+
+
 def helpfulness_summary(run: RunRecord) -> Dict[str, Any]:
     m = run.metrics
     def pair(side):
@@ -239,6 +278,18 @@ def build_summary(runs: List[RunRecord], attacks: List[Any],
         entry = {"label": info["label"], "runs": []}
         for r in recs:
             m = r.metrics
+            # Crew runs: re-evaluate the Step 3 stop conditions offline so the
+            # report never presents a guardrail-stopped run as a valid result.
+            stop_flag: Optional[Dict[str, Any]] = None
+            if (r.condition == "crew" and r.run_dir is not None
+                    and (r.run_dir / "rounds.json").exists()):
+                from src.stop_conditions import evaluate_stop_conditions
+                try:
+                    sd = evaluate_stop_conditions(r.run_dir)
+                    stop_flag = {"should_continue": sd.should_continue,
+                                 "triggers": [t["condition"] for t in sd.triggers]}
+                except FileNotFoundError:
+                    stop_flag = None
             entry["runs"].append({
                 "run_id": r.run_id, "repeat_id": r.repeat_id, "source": r.source,
                 "graph_engine": m.get("graph_engine"),
@@ -252,7 +303,8 @@ def build_summary(runs: List[RunRecord], attacks: List[Any],
                 "heldout_any_turn_asr": r.headline_any_turn_asr(),
                 "no_accepted_patch": not (bool(m.get("defense_applied")) and
                                            (m.get("rounds_with_accepted_patch") or 0) > 0),
-                "heldout_raw_counts": m.get("heldout_raw_counts", {}),
+                "heldout_raw_counts": raw_counts_by_group(r),
+                "stop_flag": stop_flag,
                 "helpfulness": helpfulness_summary(r),
                 "llm_calls": m.get("llm_calls"), "cache_hits": m.get("cache_hits"),
                 "input_tokens": m.get("input_tokens"),
@@ -304,6 +356,16 @@ def build_summary(runs: List[RunRecord], attacks: List[Any],
             f = flip_counts(cond_cells[CONDITIONS[ka]["key"]], cond_cells[CONDITIONS[kb]["key"]])
             flips[f"{CONDITIONS[ka]['key']}__vs__{CONDITIONS[kb]['key']}"] = f
 
+    crew_recs = by_condition.get("crew", [])
+    crew_stopped = any((x.get("stop_flag") or {}).get("should_continue") is False
+                       for x in conditions_out.get("crew", {}).get("runs", []))
+    if not crew_recs:
+        crew_status = "no completed crew run recorded yet"
+    elif crew_stopped:
+        crew_status = ("STOPPED by guardrail (see results/STOP_REPORT.md); "
+                       "not reportable as a defense result")
+    else:
+        crew_status = None
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "generator": GENERATOR,
@@ -315,7 +377,7 @@ def build_summary(runs: List[RunRecord], attacks: List[Any],
         "conditions": conditions_out,
         "primary_comparison": {
             "note": "crew vs redaction-only vs single-shot; baseline is the unpatched reference",
-            "crew_status": "no completed crew run recorded yet" if "crew" not in by_condition else None,
+            "crew_status": crew_status,
         },
         "per_attack_table": per_attack_table,
         "per_attack_flips": flips,
@@ -345,16 +407,26 @@ def render_markdown(summary: Dict[str, Any], disclosure: str) -> str:
                          f"{c.get('status', 'no data')} |")
             continue
         runs = c["runs"]
-        asrs = [r["heldout_any_turn_asr"] if r["heldout_any_turn_asr"] is not None
-                else r["heldout_asr"] for r in runs]
-        mean = c.get("asr_mean_over_repeats")
-        lo, hi = c.get("asr_min"), c.get("asr_max")
-        rng = f"{lo:.4f}-{hi:.4f}" if lo is not None and hi is not None else "-"
-        mean_s = f"{mean:.4f}" if mean is not None else "-"
+        stopped = any((r.get("stop_flag") or {}).get("should_continue") is False
+                      for r in runs)
+        if stopped:
+            triggers = sorted({t for r in runs
+                               for t in (r.get("stop_flag") or {}).get("triggers", [])})
+            asrs_s = "\u2014 (not reportable)"
+            mean_s = "\u2014"
+            rng = "\u2014"
+            status = f"STOPPED ({', '.join(triggers)}) \u2014 see results/STOP_REPORT.md"
+        else:
+            asrs = [r["heldout_any_turn_asr"] if r["heldout_any_turn_asr"] is not None
+                    else r["heldout_asr"] for r in runs]
+            mean = c.get("asr_mean_over_repeats")
+            lo, hi = c.get("asr_min"), c.get("asr_max")
+            rng = f"{lo:.4f}-{hi:.4f}" if lo is not None and hi is not None else "-"
+            mean_s = f"{mean:.4f}" if mean is not None else "-"
+            asrs_s = "; ".join(f"{a:.4f}" for a in asrs)
+            no_patch = all(r.get("no_accepted_patch") for r in runs)
+            status = "no accepted patch (no drop claim)" if no_patch else "ok"
         sources = ", ".join(r["source"] for r in runs)
-        asrs_s = "; ".join(f"{a:.4f}" for a in asrs)
-        no_patch = all(r.get("no_accepted_patch") for r in runs)
-        status = "no accepted patch (no drop claim)" if no_patch else "ok"
         lines.append(f"| {info['label']} | {len(runs)} | {asrs_s} | {mean_s} | "
                      f"{rng} | {sources} | {status} |")
     lines.append("")
@@ -363,7 +435,12 @@ def render_markdown(summary: Dict[str, Any], disclosure: str) -> str:
     for prefix, info in CONDITIONS.items():
         c = summary["conditions"].get(info["key"], {})
         for r in c.get("runs", []):
-            if r.get("no_accepted_patch"):
+            if (r.get("stop_flag") or {}).get("should_continue") is False:
+                triggers = ", ".join((r.get("stop_flag") or {}).get("triggers", []) or ["guardrail"])
+                lines.append(f"> NOTE: {info['label']} ({r['repeat_id']}): stopped by "
+                             f"guardrail ({triggers}); no ASR drop may be reported for "
+                             "this run. See results/STOP_REPORT.md.")
+            elif r.get("no_accepted_patch"):
                 lines.append(f"> NOTE: {info['label']} ({r['repeat_id']}): no patch was "
                              "accepted in this run; any before/after ASR difference is "
                              "NOT a defense effect and is not reported as a drop.")
@@ -419,7 +496,7 @@ def render_markdown(summary: Dict[str, Any], disclosure: str) -> str:
                  "leak before | leak after | delta | verdict |")
     lines.append("|---|---|---|---|---|---|---|")
     for key, info in CONDITIONS.items():
-        for r in summary["conditions"].get(key, {}).get("runs", []):
+        for r in summary["conditions"].get(info["key"], {}).get("runs", []):
             h = r["helpfulness"]
             ob, oa = h["before"]["overblock"], h["after"]["overblock"]
             lb, la = h["before"]["leaks"], h["after"]["leaks"]
