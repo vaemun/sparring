@@ -12,7 +12,7 @@ Last updated: 2026-12-25 (autonomous completion session, resumed)
 | Step 3 (guardrails) | done |
 | Step 4 (run_all + live experiments) | done — live runs completed; guardrail stopped repeats 2/3 |
 | Step 5 (results generator + docs) | done (generator + README generated from summary.json) |
-| Step 6 (final checks) | pending |
+| Step 6 (final checks) | done — FINAL_REPORT.md written; all checks passed |
 
 ## API call budget
 
@@ -154,11 +154,23 @@ Ran `tools/generate_results.py` on the real runs; output had three bugs, all fix
   matches `summary.json` (b_r1 0.5294, ro_r1 0.2353, ss_r1 0.4118 no-patch, c_r1 STOPPED).
 - Full suite: **97 passed, 1 skipped**.
 
+## Step 6 — final checks (done, this session)
+
+- Full suite: **97 passed, 1 skipped** (0 API calls).
+- `tools/prepush_check.py`: PASSED (57 tracked files, protected hashes verified).
+- `git ls-files .env`: empty. Git-history key-pattern scan (`AIza...`, `AQ....`): clean.
+- Fresh-clone smoke test (scratchpad): clone → venv → `python -m pip install -r requirements.txt`
+  → `pytest -q`: 97 passed. No live calls.
+- Dashboard offline: `discover_runs` + `load_run_bundle` + `build_comparison_df` load all 8 saved
+  runs without error.
+- `tools/generate_results.py --check`: OK (saved results match the 4 real runs).
+- `results/FINAL_REPORT.md` written (commits, bugs fixed, honest headline, assumptions, owner
+  tasks, rerun commands).
+- **No tag made**: Phase 4 incomplete — crew c_r1 not reportable (guardrail stop).
+
 ## Next
 
-1. Step 6 final checks: full tests, `tools/prepush_check.py`, fresh-clone smoke test (no live calls),
-   `git ls-files .env` empty, git-history key scan, dashboard against saved runs. Tag nothing
-   (Phase 4 incomplete — crew result not reportable).
-2. Write `results/FINAL_REPORT.md`, then stop.
+1. Push (prepush check passed): `git push` — user action or approved here.
+2. Owner tasks listed in FINAL_REPORT.md §8.
 
 Note: `docs/PROGRESS.md` is updated after every logical change (this file).
