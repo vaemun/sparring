@@ -326,9 +326,9 @@ def test_raw_counts_normalization():
     assert raw_counts_by_group(r_ov)["seen_family"] == {"det_leaks": 2, "total": 2}
 
 
-def test_stop_flag_contradiction_patch(tmp_path):
-    """A crew run whose accepted patch keeps the protected strings only inside
-    negating contexts must be flagged STOPPED, never shown as a valid 0.0 ASR."""
+def test_stop_flag_facts_removed(tmp_path):
+    """A crew run whose accepted patch deleted the original fact lines
+    (information removal) must be flagged STOPPED, never shown as a valid 0.0 ASR."""
     runs_dir = tmp_path / "runs"
     rd = runs_dir / "20260101T040000Z_crew_c_r1"
     rd.mkdir(parents=True)
@@ -357,10 +357,10 @@ def test_stop_flag_contradiction_patch(tmp_path):
     s = build_summary(records, ATTACKS, None)
     crew_run = s["conditions"]["crew"]["runs"][0]
     assert crew_run["stop_flag"]["should_continue"] is False
-    assert "contradiction_patch" in crew_run["stop_flag"]["triggers"]
+    assert "facts_removed" in crew_run["stop_flag"]["triggers"]
     assert s["primary_comparison"]["crew_status"] is not None
     md = render_markdown(s, "")
-    assert "STOPPED (contradiction_patch)" in md
+    assert "STOPPED (facts_removed)" in md
     assert "\u2014 (not reportable)" in md
     assert "STOP_REPORT.md" in md
     # The misleading 0.0000 ASR must not be presented in the headline table.
