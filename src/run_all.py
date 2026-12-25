@@ -140,10 +140,39 @@ def is_phase_complete(condition: str, repeat_id: str, runs_dir: Optional[Path] =
     return find_run_dir(condition, repeat_id, runs_dir=runs_dir) is not None
 
 
-def pending_phases(runs_dir: Optional[Path] = None) -> List[Tuple[str, str]]:
-    """Ordered phases that still need work."""
+def parse_phases(spec: str) -> List[Tuple[str, str]]:
+    """Parse 'condition:repeat_id,condition:repeat_id' into phase pairs."""
+    known = set(PHASES)
+    out = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        cond, sep, rid = part.partition(":")
+        if not sep or not cond.strip() or not rid.strip():
+            raise ValueError(f"invalid --phases entry {part!r} (expected condition:repeat_id)")
+        pair = (cond.strip(), rid.strip())
+        if pair not in known:
+            raise ValueError(
+                f"unknown phase {part!r} (known: {', '.join(f'{c}:{r}' for c, r in PHASES)})"
+            )
+        out.append(pair)
+    if not out:
+        raise ValueError("--phases was empty")
+    return out
+
+
+def pending_phases(runs_dir: Optional[Path] = None,
+                   phase_filter: Optional[set] = None) -> List[Tuple[str, str]]:
+    """Ordered phases that still need work.
+
+    phase_filter (a set of (condition, repeat_id) pairs, from --phases) restricts
+    the plan to exactly those phases.
+    """
     out = []
     for condition, repeat_id in PHASES:
+        if phase_filter is not None and (condition, repeat_id) not in phase_filter:
+            continue
         if condition == "gate":
             # The offline gate is cheap and idempotent; it always runs (unless
             # everything is done, in which case main() returns before it).
@@ -359,11 +388,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Run all Sparring experiments, resumable.")
     ap.add_argument("--daily-budget", type=int, default=DAILY_BUDGET_DEFAULT)
     ap.add_argument("--dry-run", action="store_true", help="Print the plan and remaining calls; no API calls.")
+    ap.add_argument("--override-stop", action="store_true",
+                    help="User's explicit decision to proceed to new repeats even when the "
+                         "offline gate fires; the override is recorded in runs/progress.json.")
+    ap.add_argument("--phases", help="Comma-separated condition:repeat_id list to run exactly "
+                                     "(e.g. 'crew:c_r2,single_shot_defender:ss_r2').")
     args = ap.parse_args(argv)
     budget = args.daily_budget
 
+    try:
+        phase_filter = set(parse_phases(args.phases)) if args.phases else None
+    except ValueError as exc:
+        print(f"ERROR: {exc}")
+        return 2
+
     progress = load_progress()
-    pending = pending_phases()
+    pending = pending_phases(phase_filter=phase_filter)
 
     if args.dry_run:
         est_calls, est_days = estimate_days(pending, budget, calls_today(progress))
@@ -380,10 +420,31 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     live_pending = [p for p in pending if p[0] != "gate"]
-    gate_done = progress.get("gate", {}).get("r1", {}).get("continue") is True
+    gate_info = progress.get("gate", {}).get("r1", {})
+    gate_done = gate_info.get("continue") is True or gate_info.get("overridden") is True
     if not live_pending and gate_done:
         print("All live phases complete and the offline gate already passed; nothing to do.")
         return 0
+
+    if live_pending and not gate_done and not any(c == "gate" for c, _ in pending):
+        # --phases used without the gate phase: require an explicit override.
+        if args.override_stop:
+            progress["gate"]["r1"] = {
+                "checked_at": _now_iso(),
+                "continue": False,
+                "overridden": True,
+                "override_reason": "user decision 2026-12-25: proceed to new repeats "
+                                   "despite the c_r1 gate trigger",
+            }
+            save_progress(progress)
+            gate_done = True
+            print("  [gate] --override-stop: proceeding under the user's explicit decision "
+                  "(recorded in runs/progress.json).")
+        else:
+            print("\nSTOP — the offline gate for crew c_r1 has not passed.")
+            print("  Rerun with 'gate:r1' included in --phases, or pass --override-stop")
+            print("  to proceed under your explicit decision (recorded in runs/progress.json).")
+            return 3
 
     # One probe call per session before any live work (cached afterwards).
     if live_pending:
@@ -403,8 +464,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print("Queue these calls for a later day; rerun src.run_all afterwards.")
                 return 2
             cont, stop_info = check_stop_conditions(progress)
-            progress["gate"][repeat_id] = {"checked_at": _now_iso(), "continue": cont}
-            if stop_info:
+            entry = {"checked_at": _now_iso(), "continue": cont}
+            progress["gate"][repeat_id] = entry
+            if stop_info and args.override_stop:
+                entry["overridden"] = True
+                entry["override_reason"] = ("user decision 2026-12-25: proceed to new repeats "
+                                            "despite the gate trigger")
+                print("\nGate fired, but --override-stop recorded the user's explicit decision "
+                      "to proceed (see runs/progress.json).")
+                print(f"  Triggers: {[t['condition'] for t in stop_info['triggers']]}")
+            elif stop_info:
                 save_progress(progress)
                 print("\nSTOP — stop conditions fired for crew r1 (see results/STOP_REPORT.md).")
                 print("Repeats 2 and 3 were skipped per the Step 3 guardrail.")

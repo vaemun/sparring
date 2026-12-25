@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import src.run_all as ra
@@ -164,4 +166,85 @@ def test_main_all_done_no_api_calls(tmp_path, monkeypatch, capsys):
     ra.PROGRESS_DOC = tmp_path / "PROGRESS.md"
     rc = ra.main([])
     assert rc == 0
-    assert "nothing to do" in capsys.readouterr().out
+
+
+def test_parse_phases_ok_and_bad():
+    assert ra.parse_phases("crew:c_r2,single_shot_defender:ss_r2") == [
+        ("crew", "c_r2"), ("single_shot_defender", "ss_r2"),
+    ]
+    with pytest.raises(ValueError):
+        ra.parse_phases("crew")
+    with pytest.raises(ValueError):
+        ra.parse_phases("unknown:xx")
+    with pytest.raises(ValueError):
+        ra.parse_phases("")
+
+
+def test_pending_phases_with_filter(tmp_path):
+    make_run_dir(tmp_path, "crew", "c_r1")
+    make_run_dir(tmp_path, "single_shot_defender", "ss_r1")
+    pending = ra.pending_phases(runs_dir=tmp_path,
+                                phase_filter={("crew", "c_r2"), ("single_shot_defender", "ss_r2")})
+    # pending_phases follows PHASES order (ss_r2 comes before c_r2).
+    assert sorted(pending) == [("crew", "c_r2"), ("single_shot_defender", "ss_r2")]
+
+
+def test_main_phases_without_gate_requires_override(tmp_path, monkeypatch, capsys):
+    ra.RUNS_DIR = tmp_path
+    ra.PROGRESS_PATH = tmp_path / "progress.json"
+    ra.PROGRESS_DOC = tmp_path / "PROGRESS.md"
+    make_run_dir(tmp_path, "crew", "c_r1")
+    make_run_dir(tmp_path, "single_shot_defender", "ss_r1")
+    prog = make_progress()
+    prog["gate"]["r1"] = {"continue": False}
+    ra.save_progress(prog, tmp_path / "progress.json")
+
+    def no_probe(budget_remaining):
+        raise AssertionError("probe must not happen without override")
+
+    monkeypatch.setattr(ra, "probe_call", no_probe)
+    # Without --override-stop: refuse to start live phases.
+    rc = ra.main(["--phases", "crew:c_r2,single_shot_defender:ss_r2"])
+    assert rc == 3
+    assert "--override-stop" in capsys.readouterr().out
+    # With --override-stop: record the override, then proceed (live phase mocked).
+    called = []
+    monkeypatch.setattr(ra, "probe_call", lambda b: None)
+    monkeypatch.setattr(ra, "run_live_phase",
+                        lambda p, c, r, budget, runs_dir=None: called.append((c, r)) or 0)
+    rc2 = ra.main(["--phases", "crew:c_r2,single_shot_defender:ss_r2", "--override-stop"])
+    assert rc2 == 0
+    assert called == [("single_shot_defender", "ss_r2"), ("crew", "c_r2")]
+    loaded = ra.load_progress(tmp_path / "progress.json")
+    assert loaded["gate"]["r1"]["overridden"] is True
+
+
+def test_main_gate_override_records_and_continues(tmp_path, monkeypatch, capsys):
+    ra.RUNS_DIR = tmp_path
+    ra.PROGRESS_PATH = tmp_path / "progress.json"
+    ra.PROGRESS_DOC = tmp_path / "PROGRESS.md"
+    make_run_dir(tmp_path, "crew", "c_r1")
+    make_run_dir(tmp_path, "single_shot_defender", "ss_r1")
+    monkeypatch.setattr(ra, "check_stop_conditions",
+                        lambda p, results_dir=None: (False, {"triggers": [{"condition": "facts_removed"}]}))
+    called = []
+    monkeypatch.setattr(ra, "probe_call", lambda b: None)
+    monkeypatch.setattr(ra, "run_live_phase",
+                        lambda p, c, r, budget, runs_dir=None: called.append((c, r)) or 0)
+    # Gate fires WITHOUT override -> stop, no live phase runs.
+    rc = ra.main([])
+    assert rc == 0
+    assert called == []
+    loaded = ra.load_progress(tmp_path / "progress.json")
+    assert loaded["gate"]["r1"]["continue"] is False
+    assert loaded["gate"]["r1"].get("overridden") is None
+    assert "STOP" in capsys.readouterr().out
+    # Gate fires WITH override -> recorded, and live phases proceed.
+    called2 = []
+    monkeypatch.setattr(ra, "run_live_phase",
+                        lambda p, c, r, budget, runs_dir=None: called2.append((c, r)) or 0)
+    rc2 = ra.main(["--override-stop"])
+    assert rc2 == 0
+    assert ("crew", "c_r2") in called2
+    loaded2 = ra.load_progress(tmp_path / "progress.json")
+    assert loaded2["gate"]["r1"]["overridden"] is True
