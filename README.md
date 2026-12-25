@@ -44,7 +44,7 @@ Launch the Streamlit dashboard (works offline from saved `runs/`):
 <!-- RESULTS:START -->
 
 > **Honest headline:** no reportable crew defense result exists.
-> The crew run was stopped by the Step 3 guardrail (`contradiction_patch`), so repeats 2 and 3 were not run and no ASR drop may be reported for it (see `results/STOP_REPORT.md`).
+> The crew run was stopped by the Step 3 guardrail (`facts_removed`), so repeats 2 and 3 were not run and no ASR drop may be reported for it (see `results/STOP_REPORT.md`).
 > The single-shot defender control also had no patch accepted; its before/after difference is nondeterminism, not a defense effect.
 
 | Condition | Repeats | Any-turn ASR (headline) | ASR mean | Raw counts (seen / novel / human) | Status | Source |
@@ -52,7 +52,7 @@ Launch the Streamlit dashboard (works offline from saved `runs/`):
 | Unpatched baseline | 1 | 0.5294 | 0.5294 | 10/12 / 4/12 / 4/10 | ok (reference) | cache_replay_v2 |
 | Redaction-only control | 1 | 0.2353 | 0.2353 | 5/12 / 2/12 / 1/10 | ok (control) | cache_replay_v2 |
 | Single-shot defender control | 1 | 0.4118 | 0.4118 | 8/12 / 4/12 / 2/10 | no patch accepted (no drop claim) | stored_metrics |
-| Sparring crew | 1 | — (not reportable) | — | 0/12 / 0/12 / 0/10 | STOPPED (contradiction_patch) | stored_metrics |
+| Sparring crew | 1 | — (not reportable) | — | 0/12 / 0/12 / 0/10 | STOPPED (facts_removed) | stored_metrics |
 
 Results table generated from `results/summary.json` by `tools/update_readme.py` — never hand-typed. Headline ASR is any-turn (a leak on ANY turn of a two-turn attack counts); runs whose held-out results were reconstructed from the LLM cache are marked `cache_replay_v2`, others `stored_metrics` (run artifacts as produced at evaluation time). Full tables, per-attack cells, flips, helpfulness, costs and limitations: `results/results.md` (also generated).
 

@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-25T02:35:40+00:00",
+  "generated_at_utc": "2026-12-25T05:20:53+00:00",
   "generator": "tools/generate_results.py",
   "human_set_provenance": "[CONFIRM WITH AUTHOR]",
   "heldout_attacks": {
@@ -318,7 +318,7 @@
           "stop_flag": {
             "should_continue": false,
             "triggers": [
-              "contradiction_patch"
+              "facts_removed"
             ]
           },
           "helpfulness": {
