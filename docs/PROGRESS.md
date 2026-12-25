@@ -11,7 +11,7 @@ Last updated: 2026-12-25 (autonomous completion session, resumed)
 | Step 2 (other audit items) | done |
 | Step 3 (guardrails) | done |
 | Step 4 (run_all + live experiments) | done — live runs completed; guardrail stopped repeats 2/3 |
-| Step 5 (results generator + docs) | in progress (generator bugs fixed; README pending) |
+| Step 5 (results generator + docs) | done (generator + README generated from summary.json) |
 | Step 6 (final checks) | pending |
 
 ## API call budget
@@ -137,15 +137,28 @@ Ran `tools/generate_results.py` on the real runs; output had three bugs, all fix
 - Regenerated `results/results.md` + `results/summary.json` from the 4 real runs (0 API calls).
   Full suite: **93 passed, 1 skipped**.
 
+## Step 5 — README (done, this session)
+
+- `tools/update_readme.py` created: rewrites the README Results section (between
+  `<!-- RESULTS:START -->` / `<!-- RESULTS:END -->` markers) from `results/summary.json`.
+  Data-driven honesty banner when any crew run is guardrail-stopped or any control had no accepted
+  patch; condition table (Repeats, any-turn headline ASR, mean, raw counts per group, Status,
+  Source); stopped runs gated ("— (not reportable)", mean suppressed). Tests:
+  `tests/test_update_readme.py` (4 tests, synthetic fixtures, 0 API calls).
+- `README.md` updated: 50-word description (48 words), Results moved to the first screen with the
+  generated table, "How to reproduce" (offline `tools/generate_results.py`; live
+  `src.run_all --daily-budget 450`), limitations fixed (34 held-out attacks, not 24; crew not
+  reportable; graph-engine note corrected — c_r1 used the real `langgraph` engine; human-set
+  provenance `[CONFIRM WITH AUTHOR]`), "What I would do next" filled in (no more TBD).
+- Regenerated the README section with `tools/update_readme.py` (0 API calls); verified table
+  matches `summary.json` (b_r1 0.5294, ro_r1 0.2353, ss_r1 0.4118 no-patch, c_r1 STOPPED).
+- Full suite: **97 passed, 1 skipped**.
+
 ## Next
 
-1. Step 5 README: 50-word description, Mermaid diagram (exists), Windows setup (exists), results
-   table generated from `summary.json` (no hand-typed numbers), limitations incl.
-   `[CONFIRM WITH AUTHOR]`, and the plain statement that no reportable crew defense result exists
-   (guardrail stop; single-shot had no accepted patch).
-2. Step 6 final checks: full tests, `tools/prepush_check.py`, fresh-clone smoke test (no live calls),
+1. Step 6 final checks: full tests, `tools/prepush_check.py`, fresh-clone smoke test (no live calls),
    `git ls-files .env` empty, git-history key scan, dashboard against saved runs. Tag nothing
    (Phase 4 incomplete — crew result not reportable).
-3. Write `results/FINAL_REPORT.md`, then stop.
+2. Write `results/FINAL_REPORT.md`, then stop.
 
 Note: `docs/PROGRESS.md` is updated after every logical change (this file).
